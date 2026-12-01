@@ -2697,7 +2697,7 @@ main { max-width: 540px; }
         <div class="coach-item"><span>⌨️</span><div><b>Escribí el pedido</b> — un renglón por producto: "12 esponja acero". Tocá las <b>sugerencias verdes</b> que aparecen abajo y se completa solo, sin errores.</div></div>
         <div class="coach-item"><span>🖼️</span><div><b>Elegí por foto</b> — arriba de todo, tocá "Elegir por foto" para armar el mismo pedido tocando fotos en vez de escribir. Al terminar, "✅ Ver pedido" te vuelve acá con todo cargado.</div></div>
         <div class="coach-item"><span>🧽</span><div><b>Rejillas Vanela</b> — elegí el modelo, poné la cantidad y AGREGAR. Se suma al pedido.</div></div>
-        <div class="coach-item"><span>✨</span><div><b>Acomodar</b> — ordena la lista y corrige palabras mal escritas al instante. <b>🎙 Dictar</b> — hablá y lo escribe. <b>💡 Sugeridos</b> — lo que este cliente suele llevar.</div></div>
+        <div class="coach-item"><span>✨</span><div><b>Acomodar</b> — deja un artículo por renglón y lo pasa al nombre del catálogo para que sume precio. <b>🎙 Dictar</b> — hablá y lo escribe. <b>💡 Sugeridos</b> — lo que este cliente suele llevar.</div></div>
         <div class="coach-item"><span>🔮</span><div><b>Ideas</b> — tus clientes que hace días no compran. <b>📦 Armar pedido</b> te deja el pedido listo con su última compra: ajustás y enviás.</div></div>
         <div class="coach-item"><span>📤</span><div><b>Cola</b> — ¿sin señal? El pedido espera ahí y <b>se manda solo</b> cuando vuelve internet. Nunca se pierde nada.</div></div>
       </div>
@@ -3448,74 +3448,315 @@ main { max-width: 540px; }
     return (mejor && mejorD <= umbral) ? mejor : w;
   }
 
-  // Acomoda la lista al instante — sin IA ni red (funciona sin señal).
-  // Deja un item por renglón (CANTIDAD ARTICULO), despega números pegados
-  // a palabras, NO rompe los tamaños (20X30, X4, 10G, X10), corrige typos
-  // contra lo conocido y pasa todo a MAYÚSCULAS.
-  function acomodarLocal(raw, vocab) {
-    let t = (raw || "").replace(/\r/g, " ").toUpperCase();
-    if (!t.trim()) return "";
+  /* acomodar-catalogo 01/12/2026 — «Acomodar» con el catálogo como referencia (produccion/app-pedidos-acomodar-parche.js).
+     Antes juntaba todo el pedido en una sola línea, lo volvía a cortar en cada número y corregía palabras con lo aprendido de
+     pedidos viejos: rompía renglones que ya eran del catálogo y el total estimado bajaba. Ahora el catálogo manda:
+       1. se trabaja renglón por renglón, como los escribió el vendedor (nunca se pegan dos renglones);
+       2. un renglón que ya es del catálogo (igual, o mismas palabras en otro orden: el mismo criterio del total) NO se toca;
+       3. un renglón se parte solo si tiene dos cantidades de verdad («12 rejilla 6 trapo»); un número después de Nº/N/X/DE,
+          antes de una medida o de una marca, o que forma parte de un nombre del catálogo, nunca es cantidad;
+       4. las medidas no se reescriben: solo se separa el número pegado al principio («12esponja» → «12 ESPONJA»);
+       5. lo escrito a mano se busca en el catálogo sin mayúsculas, tildes, signos, plurales ni «de/con/para», con la marca o sin
+          ella y con las medidas igualadas; si hay UN solo artículo que coincide, el renglón pasa a su nombre de catálogo (y suma
+          precio); si coinciden varios o ninguno, queda como lo escribió el vendedor;
+       6. el corrector solo conoce las palabras del catálogo actual, solo toca renglones escritos a mano y solo se usa si con la
+          corrección el renglón pasa a ser un artículo del catálogo;
+       7. los renglones de Queruclor (#código) no se tocan nunca.
+     Sin catálogo cargado hace solo lo seguro (mayúsculas, número pegado, viñetas). Sin red ni IA; el índice se arma una vez. */
+  const Acomodar = (() => {
+    const up = s => String(s == null ? "" : s).toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const sig = s => String(s).toUpperCase().trim().split(/\s+/).filter(Boolean).sort().join(" ");   // = normSig del total
+    const STOP = new Set(["DE", "DEL", "LA", "EL", "LOS", "LAS", "CON", "PARA", "Y", "EN", "C", "P"]);
+    const UNIDAD = { L: "L", LT: "L", LTS: "L", LITRO: "L", LITROS: "L", KG: "KG", KILO: "KG", KILOS: "KG", G: "G", GR: "G", GRS: "G",
+      GRAMO: "G", GRAMOS: "G", ML: "ML", CC: "ML", CM: "CM", MM: "MM", MT: "M", MTS: "M", M: "M", METRO: "M", METROS: "M",
+      U: "U", UN: "U", UNI: "U", UNID: "U", UNIDAD: "U", UNIDADES: "U" };
+    const ES_UNIDAD = w => Object.prototype.hasOwnProperty.call(UNIDAD, w) || w === "X" || w === "%" || w === "PACK" || w === "PAQ";
+    const ANTES_DE_MEDIDA = new Set(["N", "NO", "NRO", "NUM", "NUMERO", "TALLE", "MEDIDA", "MED", "TAMANO", "MODELO", "MOD", "X", "DE", "DEL", "POR"]);
+    const NUM_PAL = { UN: 1, UNO: 1, UNA: 1, DOS: 2, TRES: 3, CUATRO: 4, CINCO: 5, SEIS: 6, SIETE: 7, OCHO: 8, NUEVE: 9, DIEZ: 10,
+      ONCE: 11, DOCE: 12, TRECE: 13, CATORCE: 14, QUINCE: 15, DIECISEIS: 16, DIECIOCHO: 18, VEINTE: 20, VEINTICUATRO: 24,
+      TREINTA: 30, TREINTAISEIS: 36, CUARENTA: 40, CINCUENTA: 50, SESENTA: 60, CIEN: 100 };
+    const LETRA = /[A-ZÑ]/;
+    /* Palabras que después de un número describen al artículo («4 COLORES», «6 HILERAS», «3 EN 1»): ahí no empieza otro renglón. */
+    const DESCRIBE = new Set(["COLOR", "COLORES", "MODELO", "MODELOS", "TAMANO", "TAMANOS", "DISENO", "DISENOS", "AROMA", "AROMAS",
+      "VARIEDAD", "VARIEDADES", "SURTIDO", "SURTIDOS", "DIVISION", "DIVISIONES", "HILERA", "HILERAS", "PIEZA", "PIEZAS", "PZA", "PZAS",
+      "PARTE", "PARTES", "CAPA", "CAPAS", "USO", "USOS", "PUNTA", "PUNTAS", "BOCA", "BOCAS", "CUERPO", "CUERPOS", "EN", "TONO", "TONOS",
+      "VELOCIDAD", "VELOCIDADES", "DIVIS", "COMPARTIMIENTOS", "RUEDAS", "PATAS", "ESTANTES", "NIVELES"]);
+    /* Una sola palabra así después de un número es color o tamaño del mismo artículo («SECADOR 30 ROJO»), no otro renglón. */
+    const ADJETIVO = new Set(["ROJO", "ROJA", "AZUL", "VERDE", "NEGRO", "NEGRA", "BLANCO", "BLANCA", "GRIS", "ROSA", "ROSADO", "ROSADA",
+      "AMARILLO", "AMARILLA", "VIOLETA", "CELESTE", "NARANJA", "LILA", "BORDO", "MARRON", "BEIGE", "DORADO", "PLATEADO", "PLATEADA",
+      "TRANSPARENTE", "CRISTAL", "SURTIDO", "SURTIDA", "COLOR", "CHICO", "CHICA", "MEDIANO", "MEDIANA", "GRANDE", "MINI", "MAXI", "SUPER",
+      "LARGO", "LARGA", "CORTO", "CORTA", "ANCHO", "ANCHA", "FINO", "FINA", "GRUESO", "GRUESA", "REFORZADO", "REFORZADA", "LIVIANO",
+      "LIVIANA", "PESADO", "PESADA", "ECONOMICO", "ECONOMICA", "PREMIUM", "CLASICO", "CLASICA", "REDONDO", "REDONDA", "CUADRADO", "CUADRADA"]);
 
-    // Despegar números pegados a palabras en AMBOS sentidos:
-    //  "12ESPONJA" -> "12 ESPONJA" ; "STRELLITA24" -> "STRELLITA 24"
-    //  (los tamaños quedan espaciados: "20X30"->"20 X 30", "X4"->"X 4",
-    //   "10G"->"10 G" — y el separado de abajo los mantiene en el renglón)
-    t = t.replace(/(\d)([A-ZÁÉÍÓÚÑ])/g, "$1 $2").replace(/([A-ZÁÉÍÓÚÑ])(\d)/g, "$1 $2");
-    t = t.replace(/\s+/g, " ").trim();
-
-    // Palabras de medida: si un número las precede es un TAMAÑO, no un item nuevo
-    const UNIDAD = /^(L|LT|LTS|LITRO|LITROS|KG|KILO|KILOS|G|GR|GRS|GRAMO|GRAMOS|ML|CC|CM|MM|MT|MTS|METRO|METROS|UNIDAD|UNIDADES)$/;
-
-    const tokens = t.split(" ");
-    const items = [];
-    let cur = [];
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      const esCantidad = /^\d+(?:[.,]\d+)?$/.test(tok);   // entero o decimal
-      const sig  = tokens[i + 1] || "";                   // token siguiente
-      const prev = cur.length ? cur[cur.length - 1] : ""; // token anterior
-      // Arranca item nuevo SOLO si el número es una cantidad de verdad:
-      //  - ya hay algo acumulado
-      //  - no lo sigue una unidad de medida  ("2 LITROS")
-      //  - no es una dimensión con X         ("20 X 30", "X 4")
-      //  - el anterior no es un número       (evita cortar dentro de un tamaño)
-      const nuevoItem = esCantidad && cur.length > 0 &&
-        !UNIDAD.test(sig) && sig !== "X" && prev !== "X" && !/^\d/.test(prev);
-      if (nuevoItem) { items.push(cur.join(" ")); cur = [tok]; }
-      else cur.push(tok);
+    /* Raíz de una palabra para comparar: sin la S final y sin la E que queda (BALDES/BALDE, ESCOBILLONES/ESCOBILLON). */
+    const raiz = w => { let r = w; if (r.length >= 4 && r.endsWith("S")) r = r.slice(0, -1); if (r.length >= 4 && r.endsWith("E")) r = r.slice(0, -1); return r; };
+    /* Clave tolerante: mayúsculas sin tildes ni signos, decimales con punto, medidas juntas y con unidad única, sin palabras
+       de enlace, raíz de cada palabra y en orden alfabético. Dos textos con la misma clave son el mismo artículo escrito distinto. */
+    const clave = s => tokClave(s).sort().join(" ");
+    const unir = (...listas) => [].concat(...listas).sort().join(" ");
+    function tokClave(s) {
+      let t = up(s).replace(/(\d),(\d)/g, "$1.$2").replace(/(\d)\.(\d)/g, "$1\u0001$2").replace(/[^A-Z0-9\u0001]+/g, " ").replace(/\u0001/g, ".");
+      t = t.replace(/(\d)\s*X\s*(\d)/g, "$1X$2").replace(/(\d)\s*X\s*(\d)/g, "$1X$2").replace(/\bX\s+(\d)/g, "X$1");
+      t = t.replace(/(\d)\s+(LITROS|LITRO|LTS|LT|L|KILOS|KILO|KG|GRAMOS|GRAMO|GRS|GR|G|ML|CC|CM|MM|METROS|METRO|MTS|MT|M|UNIDADES|UNIDAD|UNID|UNI|UN|U)\b/g, "$1$2");
+      return t.split(" ").map(w => {
+        if (!w) return "";
+        const m = w.match(/^(\d+(?:\.\d+)?)([A-Z]+)$/);
+        if (m && UNIDAD[m[2]]) return String(Number(m[1])) + UNIDAD[m[2]];
+        if (/^[A-Z]+$/.test(w)) return STOP.has(w) ? "" : raiz(w);
+        return w;
+      }).filter(Boolean);
     }
-    if (cur.length) items.push(cur.join(" "));
+    /* Palabras de un texto tal como se comparan con los nombres del catálogo (para la regla de partir). */
+    const tokensDe = s => up(s).split(/[^A-Z0-9]+/).filter(Boolean);
 
-    return items
-      .map(s => {
-        let words = s.split(" ");
-        // Corregir ortografía palabra por palabra contra lo conocido
-        if (vocab && vocab.size) words = words.map(w => corregirPalabra(w, vocab));
-        let out = words.join(" ").replace(/\s+/g, " ").trim();
-        // Recompactar los tamaños al formato del ejemplo (20X30, X4, 10G).
-        // Solo la parte DESPUÉS de la cantidad, para no tocar el número de cantidad.
-        const qty = out.split(" ")[0];
-        let rest = out.slice(qty.length);
-        rest = rest
-          .replace(/(\d+)\s*X\s*(\d+)/g, "$1X$2")                                   // 20 X 30 -> 20X30
-          .replace(/\bX\s+(\d+)/g, "X$1")                                           // X 4 -> X4
-          .replace(/(\d+)\s+(G|KG|GR|GRS|ML|CC|CM|MM|MT|MTS|LT|LTS|L)\b/g, "$1$2")  // 10 G -> 10G
-          .replace(/\s+/g, " ").trim();
-        return rest ? qty + " " + rest : qty;
-      })
-      .filter(Boolean)
-      .join("\n");
-  }
+    /* Distancia de edición con tope (Damerau-OSA): corta apenas supera el tope, así el corrector es instantáneo. */
+    function distancia(a, b, tope) {
+      const m = a.length, n = b.length;
+      if (Math.abs(m - n) > tope) return tope + 1;
+      let p2 = null, p1 = [], cur;
+      for (let j = 0; j <= n; j++) p1[j] = j;
+      for (let i = 1; i <= m; i++) {
+        cur = [i]; let min = i;
+        for (let j = 1; j <= n; j++) {
+          const c = a[i - 1] === b[j - 1] ? 0 : 1;
+          let v = Math.min(p1[j] + 1, cur[j - 1] + 1, p1[j - 1] + c);
+          if (p2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+          cur[j] = v; if (v < min) min = v;
+        }
+        if (min > tope) return tope + 1;
+        p2 = p1; p1 = cur;
+      }
+      return p1[n];
+    }
 
-  $("btnAiOptimize").onclick = () => {
-    const txt = $("productos").value;
-    if(!txt.trim()) return marcarCampo($("productos"), "El pedido está vacío: escribí o dictá algún producto y después tocá Acomodar");
-    const antes = txt.trim();
-    const acomodado = acomodarLocal(txt, getVocab());
-    $("productos").value = acomodado;
-    autoGrowProductos();
-    saveDraft();
-    showToast(acomodado === antes ? "Ya estaba prolijo ✨" : "¡Lista acomodada! 🧹");
+    /* ── Índice del catálogo (una vez por catálogo cargado) ── */
+    let idx = null, idxRef = null, idxN = -1;
+    function indice() {
+      let cat = null;
+      try { cat = (typeof CV_CATALOGO !== "undefined" && Array.isArray(CV_CATALOGO)) ? CV_CATALOGO : null; } catch (e) { cat = null; }
+      if (!cat || !cat.length) return null;
+      if (idx && idxRef === cat && idxN === cat.length) return idx;
+      const exacto = new Map(), porPal = new Map(), tol = new Map(), pares = new Set(), vocab = new Set(), raices = new Set(), marcas = new Set(), primeras = new Set();
+      const agregarTol = (k, d) => { if (!k) return; let s = tol.get(k); if (!s) tol.set(k, s = new Set()); s.add(d); };
+      cat.forEach(p => {
+        let base, lista;
+        try { base = cvNombreConMarca(p); lista = cvPresDe(p); } catch (e) { return; }
+        const marca = up(p.marca).trim();
+        tokensDe(p.marca).forEach(w => { if (w.length >= 2) marcas.add(w); });
+        const sinMarca = marca && up(base).startsWith(marca + " ") ? base.slice(marca.length + 1) : null;
+        const primera = tokensDe(sinMarca || base)[0]; if (primera) primeras.add(primera);   // «PIRAGUA secador…»: submarca o tipo
+        const tBase = tokClave(base), tSin = sinMarca ? tokClave(sinMarca) : null;          // una vez por artículo, no por presentación
+        lista.forEach(pr => {
+          let d; try { d = cvDescriptor(p, pr); } catch (e) { return; }
+          if (!d) return;
+          const hit = { p, pr, d };
+          exacto.set(d, hit);                                   // como el total: el último gana en el exacto…
+          const sg = sig(d); if (!porPal.has(sg)) porPal.set(sg, hit);   // …y el primero en «mismas palabras»
+          const pref = d.endsWith(base) ? d.slice(0, d.length - base.length) : "";
+          agregarTol(clave(d), d);
+          const tPref = pref ? tokClave(pref) : [];
+          if (tSin) agregarTol(unir(tPref, tSin), d);
+          if (pref) { const tW = tokClave(pref.split(" ")[0]); agregarTol(unir(tW, tBase), d); if (tSin) agregarTol(unir(tW, tSin), d); }
+          const tk = tokensDe(d);
+          tk.forEach((w, j) => {
+            if (/^[A-Z]{3,}$/.test(w)) { vocab.add(w); raices.add(raiz(w)); }
+            const num = (w.match(/^(\d+)/) || [])[1];
+            if (num) { if (j > 0) pares.add(tk[j - 1] + "|" + num); if (j + 1 < tk.length) pares.add(num + "|" + tk[j + 1]); }
+            if (NUM_PAL[w]) { if (j > 0) pares.add(tk[j - 1] + "|" + w); if (j + 1 < tk.length) pares.add(w + "|" + tk[j + 1]); }
+          });
+        });
+      });
+      const vocabLista = Array.from(vocab);
+      idx = { exacto, porPal, tol, pares, vocab, vocabLista, raices, marcas, primeras };
+      idxRef = cat; idxN = cat.length;
+      return idx;
+    }
+
+    /* ¿Qué artículo del catálogo es este texto (sin la cantidad)? */
+    function reconocer(txt, I) {
+      const T = String(txt).toUpperCase().replace(/\s+/g, " ").trim();
+      const h = I.exacto.get(T) || I.porPal.get(sig(T));
+      if (h) return { d: T, hit: h, igual: true };
+      const s = I.tol.get(clave(T));
+      if (s && s.size === 1) { const d = s.values().next().value; return { d, hit: I.exacto.get(d), igual: false }; }
+      return s && s.size > 1 ? { varios: s.size } : null;
+    }
+
+    /* Corrige palabras con las del catálogo (una por una, solo si hay UNA candidata más cercana). */
+    function corregir(txt, I) {
+      return String(txt).split(" ").map(w => {
+        const W = up(w);
+        if (!/^[A-Z]{4,}$/.test(W) || I.vocab.has(W) || I.raices.has(raiz(W))) return w;
+        const tope = W.length >= 7 ? 2 : 1;
+        let mejor = null, mejorD = tope + 1, empate = false;
+        for (const v of I.vocabLista) {
+          const d = distancia(W, v, Math.min(tope, mejorD));
+          if (d < mejorD) { mejorD = d; mejor = v; empate = false; } else if (d === mejorD && d <= tope && v !== mejor) empate = true;
+        }
+        return mejor && mejorD <= tope && !empate ? mejor : w;
+      }).join(" ");
+    }
+
+    /* Limpieza segura del renglón (vale también sin catálogo). */
+    function limpiar(l) {
+      let s = String(l).replace(/\s+/g, " ").trim().toUpperCase();
+      s = s.replace(/^[-–—•*·>]+\s*/, "");
+      s = s.replace(/^(\d+)\s*[-–—).:]+\s*(?=[A-ZÁÉÍÓÚÜÑ])/, "$1 ");                 // «12 - rejilla», «12) rejilla»
+      if (!/^\d+(X\d|(ML|CC|LTS?|L|KG|GRS?|G|CM|MM|MTS?)\b)/.test(s)) s = s.replace(/^(\d+)(?=[A-ZÁÉÍÓÚÜÑ])/, "$1 ");   // «12esponja»
+      s = s.replace(/^(\d+)\s*X\s+(?=[A-ZÁÉÍÓÚÜÑ]{3})/, "$1 ");                        // «6 x rejilla» = 6 rejillas
+      return s.replace(/\s+/g, " ").trim();
+    }
+    /* Con catálogo: «12 unidades de rejilla» → «12 REJILLA»; «dos rejillas» → «2 REJILLAS». */
+    function limpiarConCatalogo(s, I) {
+      s = s.replace(/^(\d+)\s*(?:U|UN|UNI|UNID|UNIDAD|UNIDADES)\.?\s+(?:DE\s+)?(?=[A-ZÁÉÍÓÚÜÑ]{3})/, "$1 ");
+      const m = s.match(/^([A-ZÁÉÍÓÚÜÑ]+)\s+(?=[A-ZÁÉÍÓÚÜÑ]{3})/);
+      if (m) { const w = up(m[1]); if (NUM_PAL[w] && !I.vocab.has(w)) s = NUM_PAL[w] + s.slice(m[1].length); }
+      return s;
+    }
+
+    /* Regla 3: parte un renglón «CANT algo CANT otra cosa» solo en cantidades de verdad. */
+    function partir(l, I) {
+      const t = l.split(" ");
+      if (!/^\d+$/.test(t[0])) return [l];
+      const palabraUtil = w => { const W = up(w).replace(/[^A-Z]/g, ""); return W.length >= 3 && !STOP.has(W) && !ES_UNIDAD(W) && !I.marcas.has(W); };
+      const partes = []; let desde = 0;
+      for (let i = 2; i < t.length - 1; i++) {
+        const W = up(t[i]);
+        let num = /^\d{1,4}$/.test(W) ? W : null;
+        if (!num && NUM_PAL[W] && !["UN", "UNA", "UNO"].includes(W) && !I.vocab.has(W)) num = String(NUM_PAL[W]);
+        if (!num) continue;
+        const limpio = w => up(w).replace(/[^A-Z0-9]/g, "");
+        const prev = limpio(t[i - 1]), next = limpio(t[i + 1]), antePrev = i >= 2 ? limpio(t[i - 2]) : "";
+        /* Antes del número tiene que haber una palabra (no «Nº», «X», «DE»), o una medida completa como «N 22» / «X 70». */
+        const prevMedida = /^\d+$/.test(prev) && ANTES_DE_MEDIDA.has(antePrev) && i - 2 > desde;
+        if (!prev || !(prevMedida || (LETRA.test(prev) && !ANTES_DE_MEDIDA.has(prev) && !(/X$/.test(prev) && /\d/.test(prev))))) continue;
+        if (!/^[A-ZÑ]{2,}$/.test(next) || ES_UNIDAD(next) || DESCRIBE.has(next)) continue;                          // «30 CM», «4 COLORES»
+        if (I.pares.has(prev + "|" + W) || I.pares.has(W + "|" + next)) continue;                                     // parte de un nombre del catálogo
+        const izq = t.slice(desde + 1, i);
+        let fin = i + 1; while (fin < t.length && !/^\d+$/.test(t[fin])) fin++;
+        const der = t.slice(i + 1, fin);
+        if (!izq.some(palabraUtil) && !izq.some(w => I.marcas.has(up(w)))) continue;
+        if (!der.some(palabraUtil)) continue;                                                                         // «30 MAKE»: la marca sola no es artículo
+        /* Una sola palabra después del número («30 ECO», «30 ROJO», «30 PIRAGUA»): es medida + marca/color, salvo que sea una
+           palabra del catálogo o que el renglón sea una lista de nombres sueltos («3 TOBA 3 GUARANI 3 JACARANDA»). */
+        if (der.length === 1 && (next.length < 4 || I.primeras.has(next) || ADJETIVO.has(next) ||
+            !(I.raices.has(raiz(next)) || izq.length === 1 && /^[A-ZÑ]{4,}$/.test(limpio(izq[0]))))) continue;
+        partes.push(t.slice(desde, i).join(" ").replace(/\s+(Y|E|,)$/i, "").replace(/,$/, ""));
+        t[i] = num; desde = i;
+      }
+      partes.push(t.slice(desde).join(" "));
+      return partes.filter(x => x.trim());
+    }
+
+    const esQueruclor = l => /QUERUCLOR|#\d{8,}|🧴/i.test(l);
+
+    /* Total estimado de un texto con el mismo criterio de la pantalla (para la red de seguridad). */
+    function sumar(texto, I) {
+      let sub = 0;
+      String(texto).split("\n").forEach(l => {
+        const m = l.trim().match(/^(\d+)\s+(.+)$/); if (!m) return;
+        const T = m[2].trim().toUpperCase(), h = I.exacto.get(T) || I.porPal.get(sig(T));
+        if (h && h.p.mayorista) sub += h.p.mayorista * (h.pr.factor || 1) * Number(m[1]);
+      });
+      return sub;
+    }
+
+    function acomodar(raw) {
+      const I = indice();
+      const original = String(raw || "").replace(/\r/g, "");
+      const res = { texto: "", sinCatalogo: !I, renglones: 0, conPrecio: 0, reconocidos: 0, pasaronACatalogo: 0, partidos: 0, sinPrecio: [] };
+      let lineas = original.split("\n");
+      if (I) lineas = lineas.flatMap(l => esQueruclor(l) ? [l] : l.replace(/;/g, "\n").replace(/([^\d\s,])\s*,\s*(?=\d+\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{3})/g, "$1\n").split("\n"));
+      const out = [];
+      for (const bruto of lineas) {
+        const l0 = bruto.replace(/\s+/g, " ").trim();
+        if (!l0) continue;
+        if (esQueruclor(l0)) { out.push(bruto.trim()); continue; }
+        /* Idéntico a un nombre del catálogo (con sus espacios, como lo escribe el catálogo de fotos): queda tal cual. */
+        const mc = I && bruto.trim().match(/^(\d+)\s+(.+)$/);
+        if (mc && I.exacto.has(mc[2].trim().toUpperCase())) { out.push(mc[1] + " " + mc[2].trim().toUpperCase()); continue; }
+        let l = limpiar(l0);
+        if (!I) { out.push(l); continue; }
+        l = limpiarConCatalogo(l, I);
+        const m = l.match(/^(\d+)\s+(.+)$/);
+        if (!m) { out.push(l); continue; }                          // sin cantidad: no se inventa
+        const r0 = reconocer(m[2], I);
+        if (r0 && !r0.varios) { out.push(m[1] + " " + r0.d); if (!r0.igual) res.pasaronACatalogo++; continue; }
+        const partes = partir(l, I);
+        if (partes.length > 1) res.partidos++;
+        for (const p of partes) {
+          const mm = p.match(/^(\d+)\s+(.+)$/);
+          if (!mm) { out.push(p); continue; }
+          let r = reconocer(mm[2], I);
+          if (!r || r.varios) { const c = corregir(mm[2], I); if (c !== mm[2]) { const r2 = reconocer(c, I); if (r2 && !r2.varios) r = Object.assign(r2, { igual: false }); } }
+          if (r && !r.varios) { out.push(mm[1] + " " + r.d); if (!r.igual) res.pasaronACatalogo++; } else out.push(p);
+        }
+      }
+      let texto = out.join("\n");
+      /* Red de seguridad: si por cualquier motivo el total estimado bajara, no se cambia nada. */
+      if (I && sumar(texto, I) < sumar(original, I) - 0.5) { texto = original.split("\n").map(x => x.trim()).filter(Boolean).join("\n"); res.revertido = true; }
+      res.texto = texto;
+      if (I) texto.split("\n").forEach(l => {
+        if (!l.trim() || esQueruclor(l)) return;
+        res.renglones++;
+        const m = l.match(/^(\d+)\s+(.+)$/);
+        const h = m ? (I.exacto.get(m[2].trim().toUpperCase()) || I.porPal.get(sig(m[2]))) : null;
+        if (h) res.reconocidos++;
+        if (h && h.p.mayorista) res.conPrecio++; else res.sinPrecio.push(m ? m[2].trim() : l.trim());
+      });
+      return res;
+    }
+
+    /* Aviso al vendedor: qué quedó con precio y qué revisar. Se cierra solo o con un toque. */
+    function avisar(r, cambio) {
+      let msg;
+      if (r.sinCatalogo) msg = (cambio ? "Lista acomodada" : "Ya estaba prolija") + ". El catálogo todavía no cargó: no se buscaron los artículos.";
+      else if (r.revertido) msg = "No se cambió nada para no perder artículos reconocidos.";
+      else {
+        msg = (cambio ? "Lista acomodada" : "Ya estaba prolija") + ": " + r.conPrecio + " de " + r.renglones + " renglones con precio del catálogo.";
+        const sp = r.sinPrecio, corto = x => x.length > 28 ? x.slice(0, 27) + "…" : x;
+        if (sp.length) msg += " Sin precio: «" + corto(sp[0]) + "»" + (sp[1] ? " y «" + corto(sp[1]) + "»" : "") + (sp.length > 2 ? " y " + (sp.length - 2) + " más" : "") + ".";
+      }
+      const el = document.createElement("div");
+      el.className = "toast"; el.setAttribute("role", "status"); el.textContent = msg;
+      el.style.maxWidth = "min(92vw, 460px)"; el.style.whiteSpace = "normal"; el.style.lineHeight = "1.35"; el.style.borderRadius = "16px"; el.style.textAlign = "left"; el.style.cursor = "pointer"; el.style.zIndex = "99999";
+      document.querySelectorAll(".toast.acomodar-aviso").forEach(x => x.remove());
+      el.classList.add("acomodar-aviso");
+      el.onclick = () => el.remove();
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), r.sinPrecio && r.sinPrecio.length ? 7000 : 3500);
+      return msg;
+    }
+
+    /* Arma el índice en un momento libre apenas se baja el catálogo: el primer toque de «Acomodar» ya es instantáneo. */
+    function precalentar() {
+      const hacer = () => { try { indice(); } catch (e) {} };
+      if (typeof requestIdleCallback === "function") requestIdleCallback(hacer, { timeout: 4000 }); else setTimeout(hacer, 1500);
+    }
+
+    return { acomodar, avisar, clave, indice, reconocer, partir, precalentar };
+  })();
+
+  function acomodarLocal(raw) { return Acomodar.acomodar(raw).texto; }
+
+  let _acomodando = false;
+  $("btnAiOptimize").onclick = async () => {
+    if (_acomodando) return;
+    if(!$("productos").value.trim()) return marcarCampo($("productos"), "El pedido está vacío: escribí o dictá algún producto y después tocá Acomodar");
+    _acomodando = true;
+    try {
+      if (!Acomodar.indice() && typeof cvInit === "function") {
+        try { await Promise.race([Promise.resolve(cvInit()), new Promise(ok => setTimeout(ok, 4000))]); } catch (e) {}
+      }
+      const txt = $("productos").value;
+      const antes = txt.trim();
+      const r = Acomodar.acomodar(txt);
+      $("productos").value = r.texto;
+      autoGrowProductos();
+      saveDraft();
+      try { actualizarBadgeRenglones(); } catch (e) {}
+      Acomodar.avisar(r, r.texto !== antes);
+    } finally { _acomodando = false; }
   };
 
   // BOTÓN WHATSAPP
@@ -3973,7 +4214,7 @@ async function sendToGoogleForm(p) {
     }
     const ta = $("productos");
     const aplicar = () => {
-      ta.value = acomodarLocal(ult.productos, getVocab());
+      ta.value = acomodarLocal(ult.productos);
       saveDraft(); autoGrowProductos();
       const n = ta.value.split("\n").filter(Boolean).length;
       showToast(`📦 Pedido armado con su última compra (${n} renglones) — ajustá y ENVIÁ`);
@@ -4574,7 +4815,7 @@ $("btnConfirmYes").onclick = () => {
   }
 
   async function cvInit(){
-    if (!cvCargado) { await cvCargarCatalogo(); cvCargado = true; }
+    if (!cvCargado) { await cvCargarCatalogo(); cvCargado = true; try { Acomodar.precalentar(); } catch (e) {} }
     if (!cvWired) { cvWireEvents(); cvWired = true; }
     cvRenderMarcas();
     cvRenderCats();
