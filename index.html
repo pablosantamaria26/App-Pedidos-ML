@@ -2180,6 +2180,12 @@ main { max-width: 540px; }
 .alc-pend-t{font-weight:700;font-size:.9rem;color:#92400e}.alc-pend-t small{display:block;font-weight:500;color:#78350f;font-size:.78rem;margin-top:2px}
 .alc-pend-acc{display:flex;flex-wrap:wrap;gap:6px}
 .alc-b.chico{min-height:36px;padding:6px 10px;font-size:.84rem;width:auto;flex:1 1 auto;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.alc-pend-mail{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}.alc-pend-mail[hidden]{display:none}
+.alc-pend-mail input{min-width:0;width:100%;min-height:40px;padding:8px 12px;border-radius:10px;border:1.5px solid #fcd34d;background:#fff;color:#1f2937;font:inherit;font-size:1rem}.alc-pend-mail input:focus{border-color:#2563eb;outline:0;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.alc-pend-mail .err{grid-column:1/-1;color:#dc2626;font-size:.78rem;font-weight:600}.alc-pend-mail .err:empty{display:none}
+/* 02/12/2026: la casilla «no tiene email» heredaba el estilo de los campos de texto (.alc-f label/input): quedaba sola en un renglón alto y el texto abajo. */
+.alc-f label.alc-check{display:flex;align-items:center;gap:10px;font-size:.9rem;font-weight:600;color:#475569;margin:0 0 6px;cursor:pointer;line-height:1.3}
+.alc-f .alc-check input[type=checkbox]{width:22px;height:22px;min-height:0;padding:0;margin:0;flex:none;border:0;border-radius:4px;box-shadow:none;accent-color:#2563eb;cursor:pointer}
 
 </style>
 </head>
@@ -15410,41 +15416,54 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     return m;
   }
   const cab = (titulo, sub) => `<div class="alc-h"><div><h3 id="alcT">${esc(titulo)}</h3>${sub ? `<div class="alc-nota">${esc(sub)}</div>` : ""}</div><button type="button" class="alc-x" aria-label="Cerrar" onclick="qrAltaCerrar()">✕</button></div>`;
-  const tarjetaNum = (s, cls) => `<div class="alc-num ${cls || ""}"><span class="ic">🔑</span><div><b>${s && s.numero ? "N.º " + esc(s.numero) : "N.º —"}</b><small>${s && s.numero ? "Reservado para vos" : "Reservando número…"}</small><small>Vendedor: <b>${esc(s && s.vendedor || yoNombre())}</b></small></div></div>`;
+  const tarjetaNum = (s, cls) => `<div class="alc-num ${cls || ""}"><span class="ic">🔑</span><div><b>${s && s.numero ? "N.º " + esc(s.numero) : "N.º —"}</b><small>${s && s.numero ? "Reservado para vos" : s && s.estado === "nueva" ? "Se reserva cuando elegís cómo empezar" : "Reservando número…"}</small><small>Vendedor: <b>${esc(s && s.vendedor || yoNombre())}</b></small></div></div>`;
+  const opNueva = vid => "alta|" + vid + "|" + Date.now().toString(36) + "|" + Math.random().toString(36).slice(2, 7);
 
   window.qrAltaCerrar = cerrar;
   window.qrAltaAbrir = async function (origen) {
     const vid = yoId();
     if (!vid) { toast("Primero elegí tu nombre de vendedor", "warn"); try { if (window.Vendedores && Vendedores.setYo) {} } catch (e) {} return; }
     let s = leer();
-    if (s && s.estado === "creada") { return pantallaCreado(s); }
+    /* 02/12/2026: un alta ya creada está terminada aunque se haya cerrado «Cliente creado» con la ✕ (antes esa pantalla volvía
+       siempre y no dejaba empezar otra). El cliente queda en la lista y el aviso a Laura en el recordatorio. */
+    if (s && s.estado === "creada") { asegurarLocal(s.numero, s.ficha, false); registrarPendiente(s); guardar(null); s = null; }
     if (s && s.vendedor_id && s.vendedor_id !== vid) { guardar(null); s = null; }   /* otra persona en este teléfono: no se mezclan reservas */
-    if (!s) s = guardar({ op: "alta|" + vid + "|" + Date.now().toString(36) + "|" + Math.random().toString(36).slice(2, 7), vendedor_id: vid, vendedor: yoNombre(), estado: "reservando", modo: null, ficha: { descuento: 0 }, creado: new Date().toISOString() });
+    /* 02/12/2026: abrir la pantalla ya no reserva: el número se pide recién al elegir «Completar datos» o «Armar pedido»
+       (en dos semanas quedaron 7 números tomados por mirar y cerrar). */
+    if (!s) s = guardar({ op: opNueva(vid), vendedor_id: vid, vendedor: yoNombre(), estado: "nueva", modo: null, ficha: { descuento: 0 }, creado: new Date().toISOString() });
     pantallaInicio(s);
-    if (s.estado !== "reservada") reservar(s);
-    else if (s.modo === "datos") pantallaFicha(s);
+    if (s.estado === "reservando") reservar(s);
+    else if (s.estado === "reservada" && s.modo === "datos") pantallaFicha(s);
   };
-  async function reservar(s) {
+  /* Devuelve true si quedó reservado. `seguir` = qué hacer después (sin pantalla de inicio en el medio). */
+  async function reservar(s, seguir) {
+    s.estado = "reservando"; guardar(s);
     const est = $("alcEst"); if (est) est.innerHTML = '<span class="alc-spin" aria-hidden="true"></span> Reservando número…';
+    $("alcBg") && $("alcBg").querySelectorAll(".alc-op").forEach(b => b.disabled = true);
     try {
       const r = await api("reservar", { op: s.op, vendedor_id: s.vendedor_id, vendedor: s.vendedor });
-      if (!r.ok) { s.estado = "sin_numero"; s.error = r.motivo || "No se pudo reservar."; guardar(s); return pantallaInicio(s); }
+      if (!r.ok) { s.estado = "sin_numero"; s.error = r.motivo || "No se pudo reservar."; guardar(s); pantallaInicio(s); return false; }
+      /* La operación guardada en el teléfono era de una reserva que venció o se liberó: se pide con una operación nueva. */
+      if (r.estado === "liberada") { s.op = opNueva(s.vendedor_id); s.numero = null; guardar(s); return reservar(s, seguir); }
       s.numero = r.numero; s.estado = "reservada"; s.error = null; guardar(s);
-      pantallaInicio(s);
-    } catch (e) { s.error = "Sin conexión: no se pudo reservar un número. Lo que escribas se guarda en el teléfono; volvé a intentar con señal."; guardar(s); pantallaInicio(s); }
+      if (seguir) seguir(); else pantallaInicio(s);
+      return true;
+    } catch (e) { s.error = "Sin conexión: no se pudo reservar un número. Lo que escribas se guarda en el teléfono; volvé a intentar con señal."; guardar(s); pantallaInicio(s); return false; }
   }
   function pantallaInicio(s) {
+    const elegible = s.estado === "reservada" || s.estado === "nueva";
     const m = abrir(cab("Cargar cliente nuevo", "Mismo cliente en todo el sistema") + tarjetaNum(s, s.error ? "mal" : s.estado === "reservada" ? "" : "esp") +
       (s.error ? `<div class="alc-info" role="alert">⚠️ ${esc(s.error)}</div><button type="button" class="alc-b sec" onclick="qrAltaReintentar()">Reintentar</button>` : "") +
       `<div class="alc-sub">Elegí cómo querés empezar</div>
-       <button type="button" class="alc-op" id="alcOpDatos" ${s.estado === "reservada" ? "" : "disabled"}><span class="ic">👤</span><div><b>Completar datos ahora</b><small>Lo registrás y después armás el pedido.</small></div><i>›</i></button>
-       <button type="button" class="alc-op" id="alcOpPedido" ${s.estado === "reservada" ? "" : "disabled"}><span class="ic">🧺</span><div><b>Armar pedido primero</b><small>Completás los datos antes de enviarlo.</small></div><i>›</i></button>
-       <div class="alc-info">ℹ️ El número queda reservado para este borrador.</div>
+       <button type="button" class="alc-op" id="alcOpDatos" ${elegible ? "" : "disabled"}><span class="ic">👤</span><div><b>Completar datos ahora</b><small>Lo registrás y después armás el pedido.</small></div><i>›</i></button>
+       <button type="button" class="alc-op" id="alcOpPedido" ${elegible ? "" : "disabled"}><span class="ic">🧺</span><div><b>Armar pedido primero</b><small>Completás los datos antes de enviarlo.</small></div><i>›</i></button>
+       <div class="alc-info">ℹ️ ${s.estado === "reservada" ? "El número queda reservado para este borrador." : "Al elegir, te reservamos un número del sistema."}</div>
        <div class="alc-est" id="alcEst" role="status" aria-live="polite"></div>
        <button type="button" class="alc-b sec" onclick="qrAltaCerrar()">Volver</button>
        ${s.estado === "reservada" && s.modo !== "pedido" ? `<button type="button" class="alc-b sec" style="border-style:dashed;color:#64748b" onclick="qrAltaLiberar()">No lo necesito: liberar el número</button>` : ""}`);
-    $("alcOpDatos").onclick = () => { s.modo = "datos"; guardar(s); despues = "pedido"; pantallaFicha(s); };
-    $("alcOpPedido").onclick = () => { s.modo = "pedido"; guardar(s); asegurarLocal(s.numero, s.ficha, true); elegir(s.numero); cerrar(); toast("Cliente nuevo · N.º " + s.numero + " · Datos pendientes. Al enviar te pedimos la ficha.", "ok"); try { pintarChipPendiente(); } catch (e) {} };
+    const conNumero = fn => () => { if (s.estado === "reservada") return fn(); if (s.estado === "nueva") reservar(s, fn); };
+    $("alcOpDatos").onclick = conNumero(() => { s.modo = "datos"; s.despues = null; guardar(s); despues = "pedido"; pantallaFicha(s); });
+    $("alcOpPedido").onclick = conNumero(() => { s.modo = "pedido"; s.despues = null; guardar(s); asegurarLocal(s.numero, s.ficha, true); elegir(s.numero); cerrar(); toast("Cliente nuevo · N.º " + s.numero + " · Datos pendientes. Al enviar te pedimos la ficha.", "ok"); try { pintarChipPendiente(); } catch (e) {} });
   }
   window.qrAltaReintentar = () => { const s = leer(); if (!s) return qrAltaAbrir(); s.error = null; s.estado = s.numero ? "reservada" : "reservando"; guardar(s); pantallaInicio(s); if (!s.numero) reservar(s); };
   window.qrAltaLiberar = async () => {
@@ -15476,7 +15495,7 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
          <div id="alcDup"></div>
        </div>
        <div class="alc-est" id="alcEst" role="status" aria-live="polite"></div>
-       <button type="button" class="alc-b prim" id="alcGuardar">Guardar cliente</button>
+       <button type="button" class="alc-b prim" id="alcGuardar">${textoGuardar(s)}</button>
        <button type="button" class="alc-b sec" id="alcVolver">Volver sin perder datos</button>`);
     const sync = () => { s.ficha = { apellido: $("alcApe").value.trim(), nombre: $("alcNom").value.trim(), cuit: $("alcCuit").value.trim(), email: $("alcMail").value.trim().toLowerCase(), sinEmail: !!$("alcSinMail").checked, domicilio: $("alcDom").value.trim(), localidad: $("alcLoc").value.trim(), descuento: Number(($("alcBg").querySelector(".alc-desc [aria-pressed='true']") || {}).dataset?.d || 0) }; guardar(s); };
     ["alcApe", "alcNom", "alcCuit", "alcMail", "alcDom", "alcLoc"].forEach(id => $(id).addEventListener("input", sync));
@@ -15509,8 +15528,14 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     guardar(null); cerrar(); elegir(id); toast("Elegido el cliente N.º " + id, "ok");
   };
   function marcar(id, msg) { const i = $(id); if (!i) return; i.setAttribute("aria-invalid", msg ? "true" : "false"); const e = $(id + "Err"); if (e) e.textContent = msg || ""; if (msg) i.focus(); }
-  async function guardarCliente(s) {
-    const b = $("alcGuardar"); if (!b || b.disabled) return;
+  /* La ficha se abrió porque el vendedor tocó ENVIAR con un número sin datos: al guardar se sigue directo al envío
+     (02/12/2026: la ficha del 10458 se guardó desde el ENVIAR y el pedido nunca salió: quedaban dos toques más). */
+  const enviaAlGuardar = s => (s && s.despues === "enviar") || despues === "enviar";
+  const textoGuardar = s => enviaAlGuardar(s) ? "Guardar cliente y enviar pedido" : "Guardar cliente";
+  /* La reserva ya no vale (venció a los días sin usarse, o la tomó otro): se pide otro número y se reintenta una vez. */
+  const reservaPerdida = m => /fue liberada|no tiene una reserva|reservado por otro vendedor/i.test(String(m || ""));
+  async function guardarCliente(s, reintento) {
+    const b = $("alcGuardar"); if (!b || (b.disabled && !reintento)) return;
     const f = s.ficha = { apellido: $("alcApe").value.trim(), nombre: $("alcNom").value.trim(), cuit: $("alcCuit").value.trim(), email: $("alcMail").value.trim().toLowerCase(), sinEmail: !!$("alcSinMail").checked, domicilio: $("alcDom").value.trim(), localidad: $("alcLoc").value.trim(), descuento: Number(($("alcBg").querySelector(".alc-desc [aria-pressed='true']") || {}).dataset?.d || 0) };
     guardar(s);
     ["alcApe", "alcNom", "alcCuit", "alcMail", "alcDom", "alcLoc"].forEach(id => marcar(id, ""));
@@ -15523,13 +15548,33 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     b.disabled = true; b.textContent = "Guardando cliente…"; const est = $("alcEst"); est.innerHTML = '<span class="alc-spin" aria-hidden="true"></span> Guardando cliente…';
     try {
       const r = await api("alta", { op_alta: s.op + "|alta", numero: s.numero, vendedor_id: s.vendedor_id, apellido: f.apellido, nombre: f.nombre, cuit: cuitLimpio(f.cuit), email: f.email || "", domicilio: f.domicilio, localidad: f.localidad, descuento: f.descuento });
-      if (!r.ok && r.ya_creado && r.cliente) { s.estado = "creada"; s.cliente = r.cliente; guardar(s); asegurarLocal(s.numero, s.ficha, false); registrarPendiente(s); return pantallaCreado(s); }
-      if (!r.ok) { b.disabled = false; b.textContent = "Guardar cliente"; est.textContent = ""; toast(r.motivo || "No se pudo guardar", "warn"); if (/nombre/i.test(r.motivo || "")) marcar("alcNom", r.motivo); else if (/CUIT/i.test(r.motivo || "")) marcar("alcCuit", r.motivo); else if (/domicilio/i.test(r.motivo || "")) marcar("alcDom", r.motivo); else if (/localidad/i.test(r.motivo || "")) marcar("alcLoc", r.motivo); else est.textContent = r.motivo || ""; return; }
+      if (!r.ok && r.ya_creado && r.cliente) { s.estado = "creada"; s.cliente = r.cliente; guardar(s); asegurarLocal(s.numero, s.ficha, false); registrarPendiente(s); return terminar(s); }
+      if (!r.ok && !reintento && reservaPerdida(r.motivo)) {
+        const viejo = s.numero, eraElegido = clienteActual() === String(viejo);
+        est.innerHTML = '<span class="alc-spin" aria-hidden="true"></span> Tu número anterior venció: pidiendo otro…';
+        const rr = await api("reservar", { op: opNueva(s.vendedor_id), vendedor_id: s.vendedor_id, vendedor: s.vendedor }).catch(() => null);
+        if (rr && rr.ok) {
+          s.op = rr.op; s.numero = rr.numero; s.estado = "reservada"; guardar(s); quitarLocal(viejo);
+          if (eraElegido) { asegurarLocal(s.numero, s.ficha, true); elegir(s.numero); }
+          toast("El N.º " + viejo + " había vencido: el cliente queda con el N.º " + s.numero, "warn");
+          return guardarCliente(s, true);
+        }
+      }
+      if (!r.ok) { b.disabled = false; b.textContent = textoGuardar(s); est.textContent = ""; toast(r.motivo || "No se pudo guardar", "warn"); if (/nombre/i.test(r.motivo || "")) marcar("alcNom", r.motivo); else if (/CUIT/i.test(r.motivo || "")) marcar("alcCuit", r.motivo); else if (/domicilio/i.test(r.motivo || "")) marcar("alcDom", r.motivo); else if (/localidad/i.test(r.motivo || "")) marcar("alcLoc", r.motivo); else est.textContent = r.motivo || ""; return; }
       s.estado = "creada"; s.cliente = r.cliente; guardar(s);
       asegurarLocal(s.numero, s.ficha, false);
       registrarPendiente(s);
-      pantallaCreado(s);
-    } catch (e) { b.disabled = false; b.textContent = "Guardar cliente"; est.textContent = "Sin conexión: no se guardó. Tus datos quedan en el teléfono; volvé a intentar con señal."; }
+      terminar(s);
+    } catch (e) { b.disabled = false; b.textContent = textoGuardar(s); est.textContent = "Sin conexión: no se guardó. Tus datos quedan en el teléfono; volvé a intentar con señal."; }
+  }
+  /* Alta hecha: si venía del ENVIAR, se elige el cliente y se abre la confirmación del pedido (el «SÍ, MANDALE» de siempre),
+     sin la pantalla «Cliente creado» en el medio. El aviso a Laura queda en el recordatorio de abajo del selector. */
+  function terminar(s) {
+    if (!enviaAlGuardar(s)) return pantallaCreado(s);
+    despues = null; elegir(s.numero); guardar(null); cerrar();
+    try { pintarChipPendiente(); } catch (e) {}
+    toast("Cliente N.º " + s.numero + " creado. Confirmá el envío del pedido.", "ok");
+    setTimeout(() => { const b = $("v2Enviar") || $("btnEnviar"); if (b) b.click(); }, 350);
   }
 
   /* ── Creado ── */
@@ -15562,11 +15607,29 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     const lista = Object.values(o).filter(p => (!vid || !p.vendedor_id || p.vendedor_id === vid) && p.ocultoHasta !== hoyClave()).sort((a, b) => (b.creado || 0) - (a.creado || 0)).slice(0, 3);
     if (!ancla || !lista.length) { if (box) box.remove(); return; }
     if (!box) { box = document.createElement("div"); box.id = "alcPend"; box.className = "alc-pend-box"; ancla.insertAdjacentElement("afterend", box); }
-    box.innerHTML = lista.map(p => { const f = p.ficha || {}; const s = { numero: p.numero, ficha: f, vendedor: p.vendedor };
+    /* Se vuelve a pintar con cada cambio de la página: si no cambió nada, no se toca (no se pierde el email a medio escribir). */
+    const html = lista.map(p => { const f = p.ficha || {}; const s = { numero: p.numero, ficha: f, vendedor: p.vendedor };
       return `<div class="alc-pend-item" data-n="${esc(p.numero)}"><div class="alc-pend-t">🕒 Cliente nuevo N.º ${esc(p.numero)} · ${esc(nombreVisible(f) || "sin nombre")}<small>Falta que Laura lo cargue en E-PyME${f.email ? "" : " · sin email"}${p.avisado ? " · ya le avisaste" : ""}</small></div>
-        <div class="alc-pend-acc"><a class="alc-b wa chico" href="https://wa.me/${LAURA}?text=${encodeURIComponent(textoWA(s))}" target="_blank" rel="noopener" data-wa="${esc(p.numero)}">💬 ${p.avisado ? "Avisar de nuevo" : "Avisar a Laura"}</a><button type="button" class="alc-b sec chico" data-copiar="${esc(p.numero)}">📋 Copiar</button><button type="button" class="alc-b sec chico" data-ocultar="${esc(p.numero)}">Ocultar hoy</button></div></div>`; }).join("");
+        <div class="alc-pend-acc"><a class="alc-b wa chico" href="https://wa.me/${LAURA}?text=${encodeURIComponent(textoWA(s))}" target="_blank" rel="noopener" data-wa="${esc(p.numero)}">💬 ${p.avisado ? "Avisar de nuevo" : "Avisar a Laura"}</a><button type="button" class="alc-b sec chico" data-copiar="${esc(p.numero)}">📋 Copiar</button>${f.email ? "" : `<button type="button" class="alc-b sec chico" data-mail="${esc(p.numero)}">📧 Agregar email</button>`}<button type="button" class="alc-b sec chico" data-ocultar="${esc(p.numero)}">Ocultar hoy</button></div>
+        ${f.email ? "" : `<div class="alc-pend-mail" data-mailbox="${esc(p.numero)}" hidden><input type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="nombre@dominio.com" aria-label="Email del cliente N.º ${esc(p.numero)}"><button type="button" class="alc-b prim chico" data-mailok="${esc(p.numero)}">Guardar</button><span class="err" role="alert"></span></div>`}</div>`; }).join("");
+    if (box.__html === html) return;
+    box.__html = html; box.innerHTML = html;
     box.querySelectorAll("[data-wa]").forEach(a => a.addEventListener("click", () => { const o2 = leerPend(); if (o2[a.dataset.wa]) { o2[a.dataset.wa].avisado = true; guardarPend(o2); setTimeout(pintarPendientes, 400); } }));
     box.querySelectorAll("[data-copiar]").forEach(b => b.onclick = async () => { const p = leerPend()[b.dataset.copiar]; if (!p) return; try { await navigator.clipboard.writeText(textoWA({ numero: p.numero, ficha: p.ficha, vendedor: p.vendedor })); toast("Datos copiados", "ok"); } catch (e) { toast("No se pudo copiar", "warn"); } });
+    /* 02/12/2026: el email que faltó en el alta se completa desde acá (va a la ficha del alta y a la fiscal, la que usa la factura). */
+    box.querySelectorAll("[data-mail]").forEach(b => b.onclick = () => { const m = box.querySelector(`[data-mailbox="${b.dataset.mail}"]`); if (!m) return; m.hidden = !m.hidden; if (!m.hidden) m.querySelector("input").focus(); });
+    box.querySelectorAll("[data-mailok]").forEach(b => b.onclick = async () => {
+      const n = b.dataset.mailok, m = box.querySelector(`[data-mailbox="${n}"]`), inp = m.querySelector("input"), err = m.querySelector(".err");
+      const email = inp.value.trim().toLowerCase(); err.textContent = "";
+      if (!emailValido(email)) { err.textContent = "El email no tiene un formato válido (nombre@dominio)."; inp.focus(); return; }
+      b.disabled = true; b.textContent = "Guardando…";
+      try {
+        const r = await api("email", { numero: n, email, quien: yoNombre() });
+        if (!r.ok) { err.textContent = r.motivo || "No se pudo guardar."; b.disabled = false; b.textContent = "Guardar"; return; }
+        const o2 = leerPend(); if (o2[n]) { o2[n].ficha = Object.assign({}, o2[n].ficha || {}, { email: r.email || email }); guardarPend(o2); }
+        toast("Email guardado para el cliente N.º " + n, "ok"); pintarPendientes();
+      } catch (e) { err.textContent = "Sin conexión: no se guardó. Probá de nuevo con señal."; b.disabled = false; b.textContent = "Guardar"; }
+    });
     box.querySelectorAll("[data-ocultar]").forEach(b => b.onclick = () => { const o2 = leerPend(); if (o2[b.dataset.ocultar]) { o2[b.dataset.ocultar].ocultoHasta = hoyClave(); guardarPend(o2); pintarPendientes(); } });
   }
   window.qrAltaPendientes = { leer: leerPend, refrescar: refrescarPendientesServidor, pintar: pintarPendientes };
@@ -15590,11 +15653,25 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     const s = leer(); if (!s || s.estado === "creada" || !s.numero) return;
     if (clienteActual() !== String(s.numero)) return;
     e.stopImmediatePropagation(); e.preventDefault();
-    despues = "enviar"; s.modo = "pedido"; guardar(s);
+    despues = "enviar"; s.despues = "enviar"; s.modo = "pedido"; guardar(s);
     toast("Completá los datos del cliente nuevo antes de enviar", "warn");
     pantallaFicha(s);
   }
-  const engancharEnvio = () => ["v2Enviar", "btnEnviar"].forEach(id => { const b = $(id); if (b && !b.__alc) { b.__alc = true; b.addEventListener("click", interceptarEnvio, true); } });
+  /* ── Fecha de entrega pasada (02/12/2026): el pedido de Juan Chen salió el 20/11 con entrega 26/05/2026 y se facturó.
+     Antes de cualquier envío (y antes de pedir la ficha) se frena una fecha anterior a hoy. ── */
+  const hoyLocal = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  function frenarFechaPasada(e) {
+    const i = $("fechaEntrega"); const f = String((i || {}).value || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f) || f >= hoyLocal()) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    const msg = "La fecha de entrega (" + f.split("-").reverse().join("/") + ") ya pasó: elegí un día desde hoy";
+    ["preConfirmOverlay", "confirmOverlay"].forEach(id => { const o = $(id); if (o && o.style.display === "flex") o.style.display = "none"; });
+    try { if (typeof marcarCampo === "function") marcarCampo(i, msg); else toast(msg, "warn"); } catch (x) { toast(msg, "warn"); }
+  }
+  const engancharEnvio = () => {
+    ["v2Enviar", "btnEnviar", "btnConfirmYes"].forEach(id => { const b = $(id); if (b && !b.__alcFecha) { b.__alcFecha = true; b.addEventListener("click", frenarFechaPasada, true); } });
+    ["v2Enviar", "btnEnviar"].forEach(id => { const b = $(id); if (b && !b.__alc) { b.__alc = true; b.addEventListener("click", interceptarEnvio, true); } });
+  };
 
   /* ── Entradas: menú Más y selector de cliente ── */
   function enganchar() {
