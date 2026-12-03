@@ -2164,6 +2164,17 @@ main { max-width: 540px; }
 @keyframes alcGira{ to{ transform:rotate(360deg) } }
 .alc-dup{ padding:10px 12px; border-radius:12px; background:rgba(245,158,11,.12); border:1px solid rgba(245,158,11,.4); font-size:.86rem; display:grid; gap:6px }
 .alc-dup button{ padding:8px 10px; border-radius:10px; border:1px solid rgba(127,127,127,.35); background:#fff; color:#0f172a; font:inherit; font-weight:700; cursor:pointer }
+/* 03/12/2026: «Es este comercio: reactivar el N.º …» (cliente inactivo) con confirmación en el lugar. */
+.alc-dup-c{ display:grid; gap:6px; padding:8px 0; border-top:1px solid rgba(245,158,11,.35); min-width:0; overflow-wrap:anywhere }
+.alc-dup > b + .alc-dup-c{ border-top:0; padding-top:2px }
+.alc-dup-c small{ color:#78350f }
+.alc-dup button.alc-dup-react{ background:#16a34a; border-color:#16a34a; color:#fff; min-height:44px; text-align:center; white-space:normal }
+.alc-dup button[hidden], .alc-dup-conf[hidden]{ display:none }
+.alc-dup-conf{ display:grid; gap:8px; padding:10px; border-radius:10px; background:#fff; border:1.5px solid #16a34a; color:#14532d; font-weight:600 }
+.alc-dup-acc{ display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px }
+.alc-dup-acc button{ min-height:44px; white-space:normal }
+.alc-dup-acc button.si{ background:#16a34a; border-color:#16a34a; color:#fff }
+.alc-dup-conf .err{ color:#dc2626; font-size:.8rem; font-weight:600 } .alc-dup-conf .err:empty{ display:none }
 .alc-ok{ text-align:center; padding:8px 0 4px } .alc-ok .tick{ font-size:2.2rem; color:#16a34a } .alc-ok h3{ margin:4px 0 0 } .alc-ok p{ margin:2px 0 10px; color:#64748b }
 .alc-card{ display:grid; grid-template-columns:auto 1fr; gap:12px; align-items:center; padding:12px 14px; border-radius:14px; border:1.5px solid rgba(127,127,127,.3); text-align:left }
 .alc-card .ic{ font-size:1.8rem } .alc-card b{ font-size:1.3rem; display:block } .alc-card span{ display:block; font-size:.86rem; color:#475569 }
@@ -15497,7 +15508,7 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
        <div class="alc-est" id="alcEst" role="status" aria-live="polite"></div>
        <button type="button" class="alc-b prim" id="alcGuardar">${textoGuardar(s)}</button>
        <button type="button" class="alc-b sec" id="alcVolver">Volver sin perder datos</button>`);
-    const sync = () => { s.ficha = { apellido: $("alcApe").value.trim(), nombre: $("alcNom").value.trim(), cuit: $("alcCuit").value.trim(), email: $("alcMail").value.trim().toLowerCase(), sinEmail: !!$("alcSinMail").checked, domicilio: $("alcDom").value.trim(), localidad: $("alcLoc").value.trim(), descuento: Number(($("alcBg").querySelector(".alc-desc [aria-pressed='true']") || {}).dataset?.d || 0) }; guardar(s); };
+    const sync = () => { s.ficha = { apellido: $("alcApe").value.trim(), nombre: $("alcNom").value.trim(), cuit: $("alcCuit").value.trim(), email: $("alcMail").value.trim().toLowerCase(), sinEmail: !!$("alcSinMail").checked, domicilio: $("alcDom").value.trim(), localidad: $("alcLoc").value.trim(), descuento: Number(($("alcBg").querySelector(".alc-desc [aria-pressed='true']") || {}).dataset?.d || 0) }; guardar(s); const bg = $("alcGuardar"); if (bg && !bg.disabled) bg.textContent = textoGuardar(s); };
     ["alcApe", "alcNom", "alcCuit", "alcMail", "alcDom", "alcLoc"].forEach(id => $(id).addEventListener("input", sync));
     $("alcSinMail").addEventListener("change", sync);
     $("alcBg").querySelectorAll(".alc-desc button").forEach(b => b.onclick = () => { $("alcBg").querySelectorAll(".alc-desc button").forEach(x => x.setAttribute("aria-pressed", x === b)); sync(); });
@@ -15507,21 +15518,80 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     $("alcGuardar").onclick = () => guardarCliente(s);
     setTimeout(() => { try { ($("alcNom").value ? $("alcDom") : $("alcApe")).focus(); } catch (e) {} }, 60);
   }
+  /* ── Posibles duplicados (03/12/2026: «reactivar» un inactivo en vez de crear otro número) ──────────────────────────────────
+     Caso real: Martín dio de alta dos veces (10457 y 10458) a un comercio que ya era el 10416, inactivo y de la cartera de Mariana;
+     el aviso solo decía «revisalo con la oficina». Ahora, si coincide con un cliente INACTIVO, se ofrece reactivarlo (pasa a la
+     cartera del vendedor si era de otra; Laura confirma el 5 % al facturar, como siempre) y el número reservado se libera. Además,
+     «Guardar cliente» no crea el número sin que el vendedor haya visto el aviso: la primera vez frena y lo muestra. */
   let dupT = null;
+  const claveDup = f => [cuitLimpio(f.cuit), String(f.domicilio || "").trim().toLowerCase(), String(f.localidad || "").trim().toLowerCase()].join("|");
+  const sePuedeBuscar = f => (f.cuit && cuitValido(f.cuit)) || (f.domicilio && f.localidad);
+  async function consultarDuplicados(f) {
+    if (!sePuedeBuscar(f)) return [];
+    const l = await api("duplicados", { cuit: f.cuit || "", domicilio: f.domicilio || "", localidad: f.localidad || "" });
+    return Array.isArray(l) ? l : [];
+  }
+  const esMio = c => String(c.vendedor || "").trim().toUpperCase() === yoNombre();
+  /* inactivo: lo dice el servidor (069); con un servidor anterior se deduce (no activo y no de baja no se puede distinguir: no se ofrece). */
+  const reactivable = c => c.inactivo === true && !c.baja && (!c.reactivacion_pendiente || esMio(c));
+  function pintarDuplicados(l, frenado) {
+    const box = $("alcDup"); if (!box) return;
+    if (!l.length) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="alc-dup" role="${frenado ? "alert" : "status"}"><b>⚠️ ${frenado ? "Antes de crear otro número: ¿es alguno de estos?" : "Puede que ya exista"}</b>${l.map(c => {
+      const cab = `<div class="alc-dup-c" data-dupc="${esc(c.id)}"><div><b>N.º ${esc(c.id)}</b> · ${esc(c.nombre)} · ${esc(c.domicilio || "")}, ${esc(c.localidad || "")} <small>(${c.por === "cuit" ? "mismo CUIT" : "mismo domicilio"} · ${esc(c.vendedor || "sin vendedor")}${c.inactivo ? " · hace mucho no compra" : ""}${c.baja ? " · dado de baja" : ""})</small></div>`;
+      if (esMio(c) && c.activo) return cab + `<button type="button" data-usar="${esc(c.id)}">Usar el cliente N.º ${esc(c.id)}</button></div>`;
+      if (reactivable(c)) return cab + `<button type="button" class="alc-dup-react" data-react="${esc(c.id)}">Es este comercio: reactivar el N.º&nbsp;${esc(c.id)}</button>
+          <div class="alc-nota">${esMio(c) ? "Es de tu cartera." : "Es de la cartera de " + esc(c.vendedor || "nadie") + " y no compra hace tiempo: al reactivarlo pasa a la tuya."} No se crea un número nuevo; Laura confirma el 5 % de bienvenida al facturar.</div>
+          <div class="alc-dup-conf" data-conf="${esc(c.id)}" hidden><div>¿Seguro que es el mismo comercio (misma persona, mismo punto de entrega)?</div>
+            <div class="alc-dup-acc"><button type="button" class="si" data-reactok="${esc(c.id)}">Sí, reactivar el N.º&nbsp;${esc(c.id)}</button><button type="button" data-reactno="${esc(c.id)}">No, es otro</button></div>
+            <div class="err" role="alert"></div></div></div>`;
+      return cab + `<span class="alc-nota">${c.baja ? "Está dado de baja: si es el mismo comercio, hablalo con la oficina antes de crear otro." : "Si es el mismo comercio, revisalo con la oficina antes de crear otro."} Un CUIT compartido por sucursales no siempre es el mismo punto de entrega.</span></div>`;
+    }).join("")}${frenado ? `<div class="alc-nota"><b>Si es otro comercio</b>, tocá «Es otro comercio: crear cliente nuevo» y se crea con un número nuevo.</div>` : ""}</div>`;
+    box.querySelectorAll("[data-usar]").forEach(b => b.onclick = () => qrAltaUsarExistente(b.dataset.usar));
+    box.querySelectorAll("[data-react]").forEach(b => b.onclick = () => { const c = box.querySelector(`[data-conf="${b.dataset.react}"]`); if (!c) return; c.hidden = false; b.hidden = true; const si = c.querySelector("[data-reactok]"); if (si) si.focus(); });
+    box.querySelectorAll("[data-reactno]").forEach(b => b.onclick = () => { const c = box.querySelector(`[data-conf="${b.dataset.reactno}"]`); if (c) c.hidden = true; const r = box.querySelector(`[data-react="${b.dataset.reactno}"]`); if (r) r.hidden = false; });
+    box.querySelectorAll("[data-reactok]").forEach(b => b.onclick = () => qrAltaReactivar(b.dataset.reactok, b));
+    if (frenado) try { box.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+  }
   function buscarDuplicados(s) {
     clearTimeout(dupT);
     dupT = setTimeout(async () => {
-      const f = s.ficha || {}; const box = $("alcDup"); if (!box) return;
-      if (!(f.cuit && cuitValido(f.cuit)) && !(f.domicilio && f.localidad)) { box.innerHTML = ""; return; }
-      try {
-        const l = await api("duplicados", { cuit: f.cuit || "", domicilio: f.domicilio || "", localidad: f.localidad || "" });
-        if (!Array.isArray(l) || !l.length) { box.innerHTML = ""; return; }
-        const yo = yoNombre();
-        box.innerHTML = `<div class="alc-dup"><b>⚠️ Puede que ya exista</b>${l.map(c => `<div>N.º ${esc(c.id)} · ${esc(c.nombre)} · ${esc(c.domicilio || "")}, ${esc(c.localidad || "")} <small>(${c.por === "cuit" ? "mismo CUIT" : "mismo domicilio"} · ${esc(c.vendedor || "sin vendedor")})</small>
-            ${String(c.vendedor || "").toUpperCase() === yo && c.activo ? `<br><button type="button" onclick="qrAltaUsarExistente('${esc(c.id)}')">Usar el cliente N.º ${esc(c.id)}</button>` : `<br><span class="alc-nota">Si es el mismo comercio, revisalo con la oficina antes de crear otro. Un CUIT compartido por sucursales no siempre es el mismo punto de entrega.</span>`}</div>`).join("")}</div>`;
-      } catch (e) { box.innerHTML = ""; }
+      const f = s.ficha || {}; if (!$("alcDup")) return;
+      /* Si «Guardar» ya frenó con estos mismos datos, el aviso sigue diciendo que frenó (la búsqueda al salir del campo no lo pisa). */
+      const frenado = s.dupVisto === claveDup(f);
+      try { pintarDuplicados(await consultarDuplicados(f), frenado); } catch (e) { if (!frenado) pintarDuplicados([], false); }
     }, 250);
   }
+  /* Reactivar el cliente existente: el pedido va a ese número, la reserva del alta se libera, el teléfono queda sin alta a medias. */
+  window.qrAltaReactivar = async function (id, btn) {
+    const s = leer(); const vid = yoId();
+    if (!vid) return toast("Primero elegí tu nombre de vendedor", "warn");
+    const conf = btn && btn.closest(".alc-dup-conf"), err = conf && conf.querySelector(".err");
+    if (btn) { if (btn.disabled) return; btn.disabled = true; btn.textContent = "Reactivando…"; }
+    if (err) err.textContent = "";
+    let r;
+    try { r = await api("reactivar", { op: ((s && s.op) || opNueva(vid)) + "|reactivar|" + id, cliente_id: String(id), vendedor_id: vid, op_reserva: s && s.estado === "reservada" ? s.op : "" }); }
+    catch (e) { r = { ok: false, motivo: "Sin conexión: no se reactivó. Probá de nuevo con señal." }; }
+    if (!r || !r.ok || !r.cliente) {
+      if (btn) { btn.disabled = false; btn.textContent = "Sí, reactivar el N.º " + id; }
+      const m = (r && r.motivo) || "No se pudo reactivar."; if (err) err.textContent = m; else toast(m, "warn");
+      return;
+    }
+    const c = r.cliente, viejo = s && s.numero, eraElegido = viejo && clienteActual() === String(viejo);
+    const entry = { name: (String(c.nombre || "") + " " + String(c.apellido || "")).trim(), desc: (String(c.domicilio || "") + ", " + String(c.localidad || "")).replace(/, *$/, "").trim(),
+      diaEntrega: c.dia_entrega_frecuente != null ? c.dia_entrega_frecuente : null, vendedor: String(c.vendedor || yoNombre()).trim(), descuento: c.descuento != null && c.descuento !== "" ? Number(c.descuento) : null,
+      esInactivo: !!c.es_inactivo, reactivacionPendiente: true, corrupted: false };
+    try { if (typeof getCachedClients === "function" && typeof saveCachedClients === "function") { const k = getCachedClients() || {}; k[c.id] = entry; saveCachedClients(k); } } catch (e) {}
+    try { const actual = cn(); if (actual) { const n = Object.assign({}, actual, { [c.id]: entry }); if (viejo && n[viejo] && n[viejo].provisional) delete n[viejo]; clientNames = n; } } catch (e) {}
+    try { if (window.carteraAplicar) carteraAplicar(); } catch (e) {}
+    try { if (typeof updateClientBadge === "function") updateClientBadge(); } catch (e) {}
+    /* Venía del ENVIAR (pedido armado para el número reservado): sigue directo a la confirmación, ahora para el cliente reactivado. */
+    const seguirEnvio = enviaAlGuardar(s) && (eraElegido || despues === "enviar");
+    despues = null; guardar(null); cerrar(); elegir(String(c.id));
+    try { pintarChipPendiente(); } catch (e) {}
+    toast("Cliente N.º " + c.id + " reactivado" + (r.cambio_cartera ? " y pasado a tu cartera" : "") + ". Laura confirma el 5 % al facturar.", "ok");
+    if (seguirEnvio) setTimeout(() => { const b = $("v2Enviar") || $("btnEnviar"); if (b) b.click(); }, 350);
+  };
   window.qrAltaUsarExistente = async function (id) {
     const s = leer(); if (s && s.estado === "reservada") { try { await api("liberar", { op: s.op, vendedor_id: s.vendedor_id, motivo: "usó el cliente existente " + id }); } catch (e) {} }
     if (s) quitarLocal(s.numero);
@@ -15531,7 +15601,10 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
   /* La ficha se abrió porque el vendedor tocó ENVIAR con un número sin datos: al guardar se sigue directo al envío
      (02/12/2026: la ficha del 10458 se guardó desde el ENVIAR y el pedido nunca salió: quedaban dos toques más). */
   const enviaAlGuardar = s => (s && s.despues === "enviar") || despues === "enviar";
-  const textoGuardar = s => enviaAlGuardar(s) ? "Guardar cliente y enviar pedido" : "Guardar cliente";
+  /* Después de que «Guardar» frenó por posibles duplicados, el botón dice qué hace si se toca igual. */
+  const dupFrenado = s => !!(s && s.dupVisto && s.ficha && s.dupVisto === claveDup(s.ficha));
+  const textoGuardar = s => dupFrenado(s) ? (enviaAlGuardar(s) ? "Es otro comercio: crear cliente nuevo y enviar pedido" : "Es otro comercio: crear cliente nuevo")
+    : (enviaAlGuardar(s) ? "Guardar cliente y enviar pedido" : "Guardar cliente");
   /* La reserva ya no vale (venció a los días sin usarse, o la tomó otro): se pide otro número y se reintenta una vez. */
   const reservaPerdida = m => /fue liberada|no tiene una reserva|reservado por otro vendedor/i.test(String(m || ""));
   async function guardarCliente(s, reintento) {
@@ -15545,6 +15618,14 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     if (!f.email && !f.sinEmail) return marcar("alcMail", "Falta el email del cliente (para la factura electrónica y el aviso de despacho). Si no tiene, marcá la casilla.");
     if (!f.domicilio) return marcar("alcDom", "Falta el domicilio de entrega.");
     if (!f.localidad) return marcar("alcLoc", "Falta la localidad.");
+    /* 03/12/2026: no se crea un número nuevo sin que el vendedor haya visto los posibles duplicados (la primera vez frena). */
+    const kd = claveDup(f);
+    if (!reintento && s.dupVisto !== kd && sePuedeBuscar(f)) {
+      clearTimeout(dupT); b.disabled = true; b.textContent = "Revisando si ya existe…";
+      let l = null; try { l = await consultarDuplicados(f); } catch (e) { l = null; }   // sin señal para revisar: no se frena el alta
+      b.disabled = false; b.textContent = textoGuardar(s);
+      if (l && l.length) { s.dupVisto = kd; guardar(s); b.textContent = textoGuardar(s); pintarDuplicados(l, true); return; }
+    }
     b.disabled = true; b.textContent = "Guardando cliente…"; const est = $("alcEst"); est.innerHTML = '<span class="alc-spin" aria-hidden="true"></span> Guardando cliente…';
     try {
       const r = await api("alta", { op_alta: s.op + "|alta", numero: s.numero, vendedor_id: s.vendedor_id, apellido: f.apellido, nombre: f.nombre, cuit: cuitLimpio(f.cuit), email: f.email || "", domicilio: f.domicilio, localidad: f.localidad, descuento: f.descuento });
