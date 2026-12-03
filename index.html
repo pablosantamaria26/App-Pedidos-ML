@@ -15712,5 +15712,212 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
 })();
 
 </script>
+<style id="qrRecompraCss">
+/* Recompra de Queruclor · tarjeta del inicio y lista (03/12/2026). Sin emojis: el color lo dan el punto y el borde. */
+.rq-card{ display:flex; align-items:center; gap:12px; width:100%; margin:0; padding:12px 14px; border-radius:14px; border:1.5px solid; border-left-width:6px;
+  font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; box-sizing:border-box; }
+.rq-card:active{ transform:scale(.985); }
+.rq-card .rq-tx{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.rq-card b{ font-size:15px; line-height:1.25; font-weight:800; text-wrap:balance; }
+.rq-card small{ font-size:12.5px; line-height:1.3; opacity:.9; }
+.rq-card .rq-ir{ flex:0 0 auto; display:flex; align-items:center; gap:2px; font-size:14px; font-weight:800; white-space:nowrap; }
+.rq-card .rq-ir i{ font-style:normal; font-size:22px; line-height:1; font-weight:700; opacity:.7; }
+.rq-punto{ flex:0 0 auto; width:12px; height:12px; border-radius:50%; }
+.rq-card.rojo{ background:#fef2f2; border-color:#fecaca; border-left-color:#dc2626; color:#7f1d1d; }
+.rq-card.rojo .rq-punto{ background:#dc2626; box-shadow:0 0 0 4px rgba(220,38,38,.18); animation:rqLatir 2.4s ease-in-out infinite; }
+.rq-card.amarillo{ background:#fffbeb; border-color:#fde68a; border-left-color:#d97706; color:#78350f; }
+.rq-card.amarillo .rq-punto{ background:#d97706; }
+.rq-card.verde{ background:#f0fdf4; border-color:#bbf7d0; border-left-color:#16a34a; color:#14532d; padding:9px 14px; }
+.rq-card.verde .rq-punto{ background:#16a34a; }
+.rq-card.verde b{ font-size:14px; }
+@keyframes rqLatir{ 0%,100%{ box-shadow:0 0 0 3px rgba(220,38,38,.18); } 50%{ box-shadow:0 0 0 7px rgba(220,38,38,.06); } }
+@media (prefers-reduced-motion: reduce){ .rq-card.rojo .rq-punto{ animation:none; } }
+
+.rq-velo{ position:fixed; inset:0; z-index:9000; background:rgba(15,23,42,.45); display:flex; align-items:flex-end; justify-content:center; }
+.rq-hoja{ width:100%; max-width:560px; max-height:88vh; display:flex; flex-direction:column; background:#fff; color:#0f172a; border-radius:18px 18px 0 0; box-shadow:0 -10px 30px rgba(0,0,0,.2); }
+.rq-cab{ display:flex; align-items:flex-start; gap:10px; padding:16px 16px 10px; border-bottom:1px solid #e5e7eb; }
+.rq-cab div{ flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.rq-cab b{ font-size:17px; font-weight:800; }
+.rq-cab small{ font-size:13px; color:#475569; }
+.rq-x{ flex:0 0 auto; width:40px; height:40px; border-radius:50%; border:1px solid #e5e7eb; background:#f8fafc; font-size:16px; cursor:pointer; color:#334155; }
+.rq-lista{ overflow-y:auto; padding:6px 14px 18px; -webkit-overflow-scrolling:touch; }
+.rq-fila{ padding:13px 2px 14px; border-bottom:1px solid #eef2f7; display:flex; flex-direction:column; gap:4px; }
+.rq-fila.hecho{ opacity:.55; }
+.rq-chip{ align-self:flex-start; font-size:12px; font-weight:800; padding:2px 9px; border-radius:999px; }
+.rq-chip.rojo{ background:#fee2e2; color:#991b1b; }
+.rq-chip.amarillo{ background:#fef3c7; color:#92400e; }
+.rq-chip.gris{ background:#e5e7eb; color:#374151; }
+.rq-nom{ font-size:16px; font-weight:800; line-height:1.25; }
+.rq-num{ font-size:12.5px; color:#64748b; }
+.rq-lle{ margin:2px 0 4px; font-size:14px; line-height:1.4; color:#1f2937; }
+.rq-bts{ display:flex; gap:8px; }
+.rq-b{ flex:1; min-height:44px; border-radius:12px; border:1.5px solid #cbd5e1; background:#fff; color:#0f172a; font:inherit; font-size:14px; font-weight:800; cursor:pointer; }
+.rq-b.prim{ background:var(--ml-navy, #02274F); border-color:var(--ml-navy, #02274F); color:#fff; }
+.rq-b:active{ transform:scale(.97); }
+.rq-vacio{ padding:24px 6px; text-align:center; color:#475569; font-size:14px; }
+</style>
+<script id="qrRecompraMod">
+/* ═══════════════════════════════════════════════════════════════════
+   RECOMPRA DE QUERUCLOR · inicio de la app de vendedores (03/12/2026)
+
+   La limpieza se repone todas las semanas. En el inicio, debajo del saludo, una tarjeta de color le dice al vendedor a cuántos
+   clientes de SU cartera les toca reponer Queruclor; al tocarla, la lista: cuánto hace que compraron, qué llevaron, y dos botones
+   («Tomar pedido» y «Mandar mensaje»). Pensado para no molestar: no salta, no suena, no aparece mientras carga un pedido.
+
+     · Datos: GET /api/recompra (Worker, migración 066), guardado 30 min en este teléfono (y 15 min en el Worker). Sin conexión
+       se usa lo último guardado. Nada de consultas cada minuto.
+     · Cartera: la misma regla de «Mi cartera» de la app (carteraVisible/carteraDuenoDe, con préstamos).
+     · Estados: 7 días o más sin reponer → «le toca» (amarillo); 15 o más → «hace mucho» (rojo); devolvió lo último → «preguntá
+       qué pasó». Un cliente con un pedido nuevo con Queruclor (servidor, cola de este teléfono o historial) no aparece.
+     · Lo que el vendedor ya hizo hoy (tocó «Tomar pedido» o «Mandar mensaje») pasa abajo, en gris, y no cuenta en la tarjeta.
+     · Sin emojis en la primera pantalla (regla de la app): el color lo dan el punto y el borde.
+   ═══════════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+  if (window.QrRecompra) return;
+  const K = "qr_recompra_v1", K_HECHO = "qr_recompra_hecho_v1", FRESCO = 30 * 60000, TOCA = 7, HACE_MUCHO = 15;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const seguro = f => { try { return f(); } catch (e) { return null; } };
+  const hoy = () => new Date().toLocaleDateString("en-CA");
+  let datos = null, cargando = false;
+
+  /* ── Datos ── */
+  const leerCache = () => seguro(() => JSON.parse(localStorage.getItem(K))) || null;
+  async function traer(forzar) {
+    const c = leerCache(); if (c && c.d) datos = c.d;
+    if (cargando || (!forzar && c && Date.now() - c.t < FRESCO)) return datos;
+    if (navigator.onLine === false) return datos;
+    cargando = true;
+    try {
+      const r = await fetch((window.QR_API_BASE || "") + "/api/recompra", { cache: "no-store" });
+      if (r.ok) { const d = await r.json(); if (d && Array.isArray(d.clientes)) { datos = d; seguro(() => localStorage.setItem(K, JSON.stringify({ t: Date.now(), d }))); } }
+    } catch (e) {}
+    cargando = false;
+    return datos;
+  }
+  const hechos = () => { const h = seguro(() => JSON.parse(localStorage.getItem(K_HECHO))) || {}; return h.dia === hoy() ? h : { dia: hoy(), c: {} }; };
+  function anotarHecho(id, que) { const h = hechos(); h.c[String(id)] = que; seguro(() => localStorage.setItem(K_HECHO, JSON.stringify(h))); }
+
+  /* ── ¿Ya pidió de nuevo? (además de lo que dice el servidor): cola de este teléfono o historial con Queruclor posterior ── */
+  function pidioDespues(id, ultima) {
+    const t0 = new Date(ultima).getTime();
+    const esQr = p => /QUERUCLOR/i.test(String(p || ""));
+    const cola = seguro(() => JSON.parse(localStorage.getItem("pedidosPendientes") || "[]")) || [];
+    if (cola.some(p => String(p.numeroCliente || p.cliente || "").trim() === id && esQr(p.productos))) return true;
+    const hist = seguro(() => (typeof globalHistorial !== "undefined" ? globalHistorial : [])) || [];
+    return hist.some(x => String(x.cliente || "").trim() === id && esQr(x.productos) && x.fecha && new Date(x.fecha).getTime() > t0 + 3600000);
+  }
+  const duenoDe = c => (typeof window.carteraDuenoDe === "function" && window.carteraDuenoDe(c.id)) || c.vendedor || "";
+  const esMio = c => typeof window.carteraVisible === "function" ? !!seguro(() => window.carteraVisible({ vendedor: duenoDe(c) })) : false;
+
+  function lista() {
+    if (!datos || !Array.isArray(datos.clientes)) return { filas: [], compradores: 0 };
+    const ahora = Date.now(), h = hechos().c;
+    const mios = datos.clientes.filter(c => c && c.id && esMio(c));
+    const filas = mios.filter(c => !c.pedido_en_curso && !pidioDespues(String(c.id), c.ultima)).map(c => {
+      const dias = Math.max(0, Math.floor((ahora - new Date(c.ultima).getTime()) / 864e5));
+      const estado = c.devolvio_ultima ? "pregunta" : dias >= HACE_MUCHO ? "mucho" : dias >= TOCA ? "toca" : "aldia";
+      return Object.assign({}, c, { id: String(c.id), dias, estado, hecho: h[String(c.id)] || null });
+    }).filter(c => c.estado !== "aldia");
+    const rango = c => (c.hecho ? 10 : 0) + ({ mucho: 0, pregunta: 1, toca: 2 }[c.estado]);
+    filas.sort((a, b) => rango(a) - rango(b) || b.dias - a.dias);
+    return { filas, compradores: mios.length };
+  }
+
+  /* ── Nombres cortos, como se dicen en la calle ── */
+  const CORTOS = [[/LAVANDINA COMUN X 1 L/, "Lavandina 1 L"], [/LAVANDINA COMUN X 2 L/, "Lavandina 2 L"], [/LAVANDINA COMUN X 4 L/, "Lavandina 4 L"], [/CONCENTRADA.*X 1 L/, "Concentrada 1 L"],
+    [/CONCENTRADA.*X 2 L/, "Concentrada 2 L"], [/EN GEL/, "Lavandina gel"], [/ROPA BLANCA/, "Lavandina ropa blanca"], [/ADITIVADA LAVANDA/, "Lavandina lavanda"], [/SUAVIZANTE.*WOODY|WOODY/, "Suavizante Woody"],
+    [/SUAVIZANTE.*3 L/, "Suavizante 3 L"], [/SUAVIZANTE/, "Suavizante 900"], [/VENCEDOR/, "Detergente Vencedor"], [/DETERGENTE.*250/, "Detergente 250"], [/DETERGENTE.*500/, "Detergente 500"],
+    [/DETERGENTE.*750/, "Detergente 750"], [/CUCARACHA/, "Cuca Trap"], [/TABLETA/, "Tabletas mosquitos"], [/ESPIRAL/, "Espirales"], [/MOSCAS/, "Mata moscas"], [/REPELENTE/, "Repelente"],
+    [/AMONIACO/, "Amoníaco"], [/LIMPIADOR.*1800/, "Limpiapisos 1,8 L"], [/LIMPIADOR.*900/, "Limpiapisos 900"], [/NETIC.*3 L/, "Netic 3 L"], [/NETIC/, "Netic 800"], [/LAVAR ROPA.*1.5/, "Jabón ropa 1,5 L"],
+    [/LAVAR ROPA.*3 L/, "Jabón ropa 3 L"], [/LAVAR ROPA/, "Jabón ropa 800"], [/POLVO LIMPIADOR/, "Polvo limpiador"], [/POLVO PARA LAVAR/, "Jabón en polvo"], [/ANTIGRASA/, "Antigrasa"], [/VIDRIOS/, "Limpiavidrios"],
+    [/BA[ÑN]O/, "Limpia baño"], [/CREMOSO/, "Limpiador cremoso"], [/DESINFECTANTE/, "Desinfectante"], [/HARPER/, "Harper's"], [/TALCO/, "Talco"]];
+  const corto = n => { const u = String(n || "").toUpperCase(); for (const [re, t] of CORTOS) if (re.test(u)) return t; return String(n || "Artículo").toLowerCase().replace(/^\w/, c => c.toUpperCase()).slice(0, 28); };
+  const llevo = c => { const v = []; (c.llevo || []).forEach(x => { const t = corto(x.nombre); if (!v.includes(t)) v.push(t); }); return v.slice(0, 3).join(" · ") + (v.length > 3 ? " y más" : ""); };
+  const hace = d => d === 0 ? "Hoy" : d === 1 ? "Hace 1 día" : "Hace " + d + " días";
+  const plural = (n, a, b) => n + " " + (n === 1 ? a : b);
+  const nombreCliente = c => seguro(() => (clientNames[c.id] && (clientNames[c.id].name || clientNames[c.id].nombre))) || c.nombre || ("Cliente " + c.id);
+
+  /* ── Tarjeta del inicio ── */
+  function pintarTarjeta() {
+    const ancla = $("v2EnCurso"); if (!ancla) return;
+    let b = $("rqCard");
+    const { filas, compradores } = lista();
+    const pend = filas.filter(c => !c.hecho), mucho = pend.filter(c => c.estado === "mucho").length;
+    if (!compradores) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement("button"); b.type = "button"; b.id = "rqCard"; ancla.insertAdjacentElement("afterend", b); b.addEventListener("click", abrir); }
+    let clase, titulo, sub;
+    if (!pend.length) { clase = "verde"; titulo = "Tus clientes de Queruclor están al día"; sub = filas.length ? "Ya les escribiste o les tomaste pedido hoy" : "Ninguno lleva una semana sin reponer"; }
+    else if (mucho) { clase = "rojo"; titulo = plural(pend.length, "cliente tiene", "clientes tienen") + " que reponer Queruclor"; sub = (mucho === 1 ? "1 no compra" : mucho + " no compran") + " hace más de 15 días"; }
+    else { clase = "amarillo"; titulo = plural(pend.length, "cliente tiene", "clientes tienen") + " que reponer Queruclor"; sub = pend.length === 1 ? "Compró hace más de una semana" : "Compraron hace más de una semana"; }
+    b.className = "rq-card " + clase;
+    b.innerHTML = `<span class="rq-punto" aria-hidden="true"></span><span class="rq-tx"><b>${esc(titulo)}</b><small>${esc(sub)}</small></span><span class="rq-ir" aria-hidden="true">${clase === "verde" ? "" : "Ver"}<i>›</i></span>`;
+    b.setAttribute("aria-label", titulo + ". " + sub + (clase === "verde" ? "" : ". Tocá para ver la lista"));
+    if (document.getElementById("rqHoja")) pintarHoja();
+  }
+
+  /* ── Lista (hoja de abajo) ── */
+  function abrir() { pintarHoja(true); traer(false).then(() => { pintarTarjeta(); }); }
+  function cerrar() { const v = $("rqHoja"); if (v) v.remove(); }
+  function pintarHoja(crear) {
+    let v = $("rqHoja");
+    if (!v && !crear) return;
+    if (!v) {
+      v = document.createElement("div"); v.id = "rqHoja"; v.className = "rq-velo"; document.body.appendChild(v);
+      v.addEventListener("click", ev => { const x = ev.target.closest("[data-rq]"); if (x) { accion(x.dataset.rq, x.dataset.id); return; } if (ev.target === v || ev.target.closest(".rq-x")) cerrar(); });
+    }
+    const { filas } = lista();
+    const fila = c => {
+      const chip = c.hecho ? `<span class="rq-chip gris">${c.hecho === "pedido" ? "Pedido tomado hoy" : "Le escribiste hoy"}</span>`
+        : c.estado === "pregunta" ? `<span class="rq-chip rojo">Devolvió lo que llevó</span>` : `<span class="rq-chip ${c.estado === "mucho" ? "rojo" : "amarillo"}">${hace(c.dias)}</span>`;
+      const detalle = c.estado === "pregunta" ? "Preguntale qué pasó antes de ofrecerle" : "Llevó: " + esc(llevo(c));
+      return `<div class="rq-fila${c.hecho ? " hecho" : ""}">${chip}<b class="rq-nom">${esc(nombreCliente(c))}</b><small class="rq-num">N° ${esc(c.id)}${c.compras > 1 ? " · ya compró " + c.compras + " veces" : ""}</small>
+        <p class="rq-lle">${detalle}</p><div class="rq-bts"><button type="button" class="rq-b prim" data-rq="pedido" data-id="${esc(c.id)}">Tomar pedido</button><button type="button" class="rq-b" data-rq="mensaje" data-id="${esc(c.id)}">Mandar mensaje</button></div></div>`;
+    };
+    v.innerHTML = `<div class="rq-hoja" role="dialog" aria-modal="true" aria-label="Clientes para reponer Queruclor">
+      <div class="rq-cab"><div><b>Clientes para reponer Queruclor</b><small>Visitalo o mandale un mensaje para levantar el pedido</small></div><button type="button" class="rq-x" aria-label="Cerrar">✕</button></div>
+      <div class="rq-lista">${filas.length ? filas.map(fila).join("") : `<p class="rq-vacio">No hay clientes para reponer. Todos compraron en la última semana.</p>`}</div></div>`;
+  }
+
+  /* ── Acciones ── */
+  function ofertasTexto() {
+    const n = seguro(() => (QR.catalogo || []).filter(p => window.Ofertas && Ofertas.para(p.tipo === "familia" ? p.familiaKey : p.ean)).map(p => p.nombre)) || [];
+    const v = n.slice(0, 2).map(x => String(x).replace(/\s+(ODEX|QUERUBIN)\b/i, "").trim());
+    return v.length ? "Esta semana tengo oferta en " + v.join(" y ") + ". " : "";
+  }
+  function accion(que, id) {
+    const c = (lista().filas || []).find(x => x.id === id); if (!c) return;
+    if (que === "pedido") {
+      anotarHecho(id, "pedido"); cerrar(); pintarTarjeta();
+      const ok = seguro(() => { if (typeof clientNames !== "undefined" && !clientNames[id]) return false; window.selectCliente(id); return true; });
+      if (!ok) { seguro(() => window.showToast("Ese cliente no está en la lista de este teléfono. Buscalo en Clientes o avisale a la oficina.", "error")); return; }
+      setTimeout(() => seguro(() => $("v2GoQr").click()), 120);
+      return;
+    }
+    if (que === "mensaje") {
+      const yo = seguro(() => (window.Vendedores && Vendedores.yo && Vendedores.yo())) || seguro(() => localStorage.getItem("nombreVendedor")) || "";
+      const quien = yo ? "Soy " + String(yo).trim().split(/\s+/)[0].toLowerCase().replace(/^\w/, x => x.toUpperCase()) + ", de Mercado Limpio. " : "Te escribo de Mercado Limpio. ";
+      const txt = c.estado === "pregunta"
+        ? "¡Hola! " + quien + "Quería saber cómo te fue con los productos Queruclor y si hubo algún problema. ¿Te puedo ayudar en algo?"
+        : "¡Hola! " + quien + "¿Te repongo los productos Queruclor? La última vez llevaste " + llevo(c).replace(/ · /g, ", ").replace(" y más", " y más cosas") + ". " + ofertasTexto() + "¿Te armo el pedido?";
+      anotarHecho(id, "mensaje"); pintarHoja(); pintarTarjeta();
+      window.open("https://wa.me/?text=" + encodeURIComponent(txt), "_blank");
+    }
+  }
+
+  /* ── Arranque: cuando existe el inicio. Se repinta al volver a la app y cada minuto (solo con lo guardado: no consulta). ── */
+  function iniciar() {
+    if (!$("v2EnCurso")) { if ((iniciar.n = (iniciar.n || 0) + 1) < 60) setTimeout(iniciar, 500); return; }
+    const c = leerCache(); if (c && c.d) datos = c.d;
+    pintarTarjeta();
+    setTimeout(() => traer(false).then(pintarTarjeta), 2500);   // después de que la app terminó de arrancar
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) traer(false).then(pintarTarjeta); });
+    setInterval(pintarTarjeta, 60000);
+  }
+  window.QrRecompra = { traer, lista, pintar: pintarTarjeta, abrir, cerrar, corto, version: "2026-12-03" };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciar); else iniciar();
+})();
+</script>
 </body>
 </html>
