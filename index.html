@@ -15809,7 +15809,11 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     return hist.some(x => String(x.cliente || "").trim() === id && esQr(x.productos) && x.fecha && new Date(x.fecha).getTime() > t0 + 3600000);
   }
   const duenoDe = c => (typeof window.carteraDuenoDe === "function" && window.carteraDuenoDe(c.id)) || c.vendedor || "";
-  const esMio = c => typeof window.carteraVisible === "function" ? !!seguro(() => window.carteraVisible({ vendedor: duenoDe(c) })) : false;
+  /* La casa (MERCADO LIMPIO) ve todas las carteras en la app, pero el aviso es solo de SUS clientes: los de cada vendedor los avisa su teléfono. */
+  const nn = s => String(s || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const casaYo = () => seguro(() => { const y = Vendedores.yo(); const r = y && (Vendedores.todos() || []).find(x => nn(x.nombre) === nn(y)); return r && r.casa ? y : null; });
+  const esMio = c => { const casa = casaYo(); if (casa) return nn(duenoDe(c)) === nn(casa);
+    return typeof window.carteraVisible === "function" ? !!seguro(() => window.carteraVisible({ vendedor: duenoDe(c) })) : false; };
 
   function lista() {
     if (!datos || !Array.isArray(datos.clientes)) return { filas: [], compradores: 0 };
@@ -15830,11 +15834,18 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     [/CONCENTRADA.*X 2 L/, "Concentrada 2 L"], [/EN GEL/, "Lavandina gel"], [/ROPA BLANCA/, "Lavandina ropa blanca"], [/ADITIVADA LAVANDA/, "Lavandina lavanda"], [/SUAVIZANTE.*WOODY|WOODY/, "Suavizante Woody"],
     [/SUAVIZANTE.*3 L/, "Suavizante 3 L"], [/SUAVIZANTE/, "Suavizante 900"], [/VENCEDOR/, "Detergente Vencedor"], [/DETERGENTE.*250/, "Detergente 250"], [/DETERGENTE.*500/, "Detergente 500"],
     [/DETERGENTE.*750/, "Detergente 750"], [/CUCARACHA/, "Cuca Trap"], [/TABLETA/, "Tabletas mosquitos"], [/ESPIRAL/, "Espirales"], [/MOSCAS/, "Mata moscas"], [/REPELENTE/, "Repelente"],
-    [/AMONIACO/, "Amoníaco"], [/LIMPIADOR.*1800/, "Limpiapisos 1,8 L"], [/LIMPIADOR.*900/, "Limpiapisos 900"], [/NETIC.*3 L/, "Netic 3 L"], [/NETIC/, "Netic 800"], [/LAVAR ROPA.*1.5/, "Jabón ropa 1,5 L"],
+    [/AMONIACO/, "Amoníaco"], [/LIMPIADOR.*1800/, "Limpiapisos 1,8 L"], [/LIMPIADOR.*900/, "Limpiapisos 900"], [/NETIC.*X 3 L|X 3 L.*NETIC/, "Netic 3 L"], [/NETIC/, "Netic 800"], [/LAVAR ROPA.*1.5/, "Jabón ropa 1,5 L"],
     [/LAVAR ROPA.*3 L/, "Jabón ropa 3 L"], [/LAVAR ROPA/, "Jabón ropa 800"], [/POLVO LIMPIADOR/, "Polvo limpiador"], [/POLVO PARA LAVAR/, "Jabón en polvo"], [/ANTIGRASA/, "Antigrasa"], [/VIDRIOS/, "Limpiavidrios"],
     [/BA[ÑN]O/, "Limpia baño"], [/CREMOSO/, "Limpiador cremoso"], [/DESINFECTANTE/, "Desinfectante"], [/HARPER/, "Harper's"], [/TALCO/, "Talco"]];
   const corto = n => { const u = String(n || "").toUpperCase(); for (const [re, t] of CORTOS) if (re.test(u)) return t; return String(n || "Artículo").toLowerCase().replace(/^\w/, c => c.toUpperCase()).slice(0, 28); };
-  const llevo = c => { const v = []; (c.llevo || []).forEach(x => { const t = corto(x.nombre); if (!v.includes(t)) v.push(t); }); return v.slice(0, 3).join(" · ") + (v.length > 3 ? " y más" : ""); };
+  /* Qué y cuánto llevó: «3 cajas Lavandina 1 L · 1 caja Suavizante 900 · y 2 más». Lo suelto (no caja entera) va en unidades. */
+  function llevoItems(c) {
+    const m = new Map();
+    (c.llevo || []).forEach(x => { const t = corto(x.nombre), uc = Math.max(1, Number(x.uc) || 1), u = Number(x.unidades) || 0; const a = m.get(t) || { u: 0, uc }; a.u += u; m.set(t, a); });
+    return [...m].map(([t, a]) => { const cj = a.u / a.uc; const q = Number.isInteger(cj) ? cj + (cj === 1 ? " caja" : " cajas") : a.u + (a.u === 1 ? " unidad" : " unidades"); return { t, q }; });
+  }
+  const llevo = c => { const v = llevoItems(c); return v.slice(0, 3).map(x => x.q + " " + x.t).join(" · ") + (v.length > 3 ? " · y " + (v.length - 3) + " más" : ""); };
+  const llevoMsj = c => { const v = llevoItems(c); return v.slice(0, 3).map(x => x.q + " de " + x.t).join(", ") + (v.length > 3 ? " y otros " + (v.length - 3) + " productos" : ""); };
   const hace = d => d === 0 ? "Hoy" : d === 1 ? "Hace 1 día" : "Hace " + d + " días";
   const plural = (n, a, b) => n + " " + (n === 1 ? a : b);
   const nombreCliente = c => seguro(() => (clientNames[c.id] && (clientNames[c.id].name || clientNames[c.id].nombre))) || c.nombre || ("Cliente " + c.id);
@@ -15900,7 +15911,7 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
       const quien = yo ? "Soy " + String(yo).trim().split(/\s+/)[0].toLowerCase().replace(/^\w/, x => x.toUpperCase()) + ", de Mercado Limpio. " : "Te escribo de Mercado Limpio. ";
       const txt = c.estado === "pregunta"
         ? "¡Hola! " + quien + "Quería saber cómo te fue con los productos Queruclor y si hubo algún problema. ¿Te puedo ayudar en algo?"
-        : "¡Hola! " + quien + "¿Te repongo los productos Queruclor? La última vez llevaste " + llevo(c).replace(/ · /g, ", ").replace(" y más", " y más cosas") + ". " + ofertasTexto() + "¿Te armo el pedido?";
+        : "¡Hola! " + quien + "¿Te repongo los productos Queruclor? La última vez llevaste " + llevoMsj(c) + ". " + ofertasTexto() + "¿Te armo el pedido?";
       anotarHecho(id, "mensaje"); pintarHoja(); pintarTarjeta();
       window.open("https://wa.me/?text=" + encodeURIComponent(txt), "_blank");
     }
