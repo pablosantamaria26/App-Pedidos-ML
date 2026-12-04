@@ -13076,6 +13076,12 @@ body.ui2 .v2-bar-vaciar[hidden]{ display:none; }
 body.ui2 .v2-bar-vaciar:active{ background:rgba(255,255,255,.15); }
 /* Angosto: solo el ícono, así el total y la cantidad se leen enteros. */
 @media (max-width:430px){ body.ui2 .v2-bar-vaciar span{ display:none; } body.ui2 .v2-bar-vaciar{ width:48px; padding:0; justify-content:center; } }
+/* 04/12/2026 · barra sin cortar: el renglón chico pasa a 2 líneas en vez de cortarse con «…» */
+body.ui2 .v2-bar .v2-bar-a{ white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:1.2; overflow-wrap:normal; }
+/* celular chico: el padding angosto de «VER PEDIDO» (≤374) no se aplicaba (le ganaba «body.ui2 .v2-bar .v2-bar-go»); en ≤340 el
+   botón va en 2 líneas («VER / PEDIDO →») para que el texto del pedido entre entero */
+@media (max-width:374px){ body.ui2 .v2-bar .v2-bar-go{ padding:0 12px; } }
+@media (max-width:340px){ body.ui2 .v2-bar .v2-bar-go{ white-space:normal; line-height:1.15; padding:0 10px; font-size:13px; max-width:92px; text-align:center; } }
 body.ui2[data-v2="queruclor"] .v2-bar{ background:linear-gradient(135deg,var(--ml-navy-deep) 0%,var(--ml-navy-card) 55%,var(--ml-navy) 100%); }
 
 /* Pastilla de promos, arriba de la barra */
@@ -14837,7 +14843,8 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
         /* 04/12/2026 · toallitas caja o unidad: las unidades sueltas también cuentan («18 un.», «3 cajas + 18 un.») */
         const unSueltas = carrito.reduce((a, i) => a + (i.modo === "sueltas" ? (Number(i.unidades) || 0) : 0), 0);
         const cantTxt = [cajas ? cajas + " caja" + (cajas === 1 ? "" : "s") : "", unSueltas ? unSueltas + " un." : ""].filter(Boolean).join(" + ") || "0 cajas";
-        $("v2BarA").textContent = carrito.length ? `${carrito.length} producto${carrito.length === 1 ? "" : "s"} · ${cantTxt}` : "Tu pedido está vacío";
+        /* 04/12/2026 · barra sin cortar: espacios duros, el renglón corta después del «·» */
+        $("v2BarA").textContent = carrito.length ? `${carrito.length}\u00a0producto${carrito.length === 1 ? "" : "s"} · ${cantTxt.replace(/ /g, "\u00a0")}` : "Tu pedido está vacío";
         $("v2BarT").textContent = carrito.length ? total : "$0";
         /* Ayuda de venta: lo que falta para una promo, o cuántas se activaron. */
         const pi = seguro(() => QR.promoInfo && QR.promoInfo()) || {};
