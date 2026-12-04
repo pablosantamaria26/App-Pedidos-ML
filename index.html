@@ -8653,6 +8653,15 @@ if (typeof window !== "undefined" && window.QR_LOCAL) { /* nada */ } else
     /* 16/11/2026: las tabletas Mata Mosquitos (x12 y x24) se venden SOLO por caja completa de 20 (Pablo). */
     /* 25/11/2026: el Talco Pédico 100 g (7791905004424) se vende SOLO por caja de 12 (Pablo): las sueltas no llevan etiqueta de caja en Depósito. */
     "7791905004431",  // Talco Pédico 200g                 · caja x 12
+    /* 04/12/2026: toallitas Belabin — por caja cerrada (con etiqueta) o por unidad (sin etiqueta: sin pack). */
+    "7730902952529",  // Toallitas Belabin Bebé doy pack x100 · caja x 30
+    "7798023818117",  // Toallitas Belabin flow pack x48      · caja x 25
+  ];
+  /* 04/12/2026 · toallitas caja o unidad (Pablo): unidades sueltas que completan una caja PASAN SOLAS a caja cerrada (lleva etiqueta en
+     Depósito); lo que sobra sigue suelto. Solo con cajas cerradas disponibles. Copia de prototipo/formatos.js: mantener igual. */
+  const CAJA_AL_COMPLETAR = [
+    "7730902952529",  // Toallitas Belabin Bebé doy pack x100
+    "7798023818117",  // Toallitas Belabin flow pack x48
   ];
 
   /* Familias que se pueden armar como caja surtida (mezcla de variedades).
@@ -8684,6 +8693,7 @@ if (typeof window !== "undefined" && window.QR_LOCAL) { /* nada */ } else
                         "7791905002383": 12, "7791905002338": 12, "7791905002413": 12 };
   function pasoSuelto(ean) { return PASO_SUELTO[String(ean)] || 1; }
   const setSuelto = new Set(SUELTO);
+  const setCajaAlCompletar = new Set(CAJA_AL_COMPLETAR);
   const setSoloCaja = new Set(SOLO_CAJA);
   const setSurtida = new Set(Object.keys(SURTIDA));
   const setVariantes = new Set([].concat(...Object.values(SURTIDA)));
@@ -8700,6 +8710,7 @@ if (typeof window !== "undefined" && window.QR_LOCAL) { /* nada */ } else
   }
 
   function seVendeSuelto(ean) { return setSuelto.has(String(ean)); }
+  function cajaAlCompletar(ean) { return setCajaAlCompletar.has(String(ean)); }
   function admiteSurtida(familiaKey) { return setSurtida.has(String(familiaKey)); }
   function soloCajaCerrada(familiaKey) { return setSoloCaja.has(String(familiaKey)); }
 
@@ -8711,7 +8722,7 @@ if (typeof window !== "undefined" && window.QR_LOCAL) { /* nada */ } else
     return null;
   }
   global.Formatos = {
-    SUELTO, SURTIDA, SOLO_CAJA, admiteUnidades, seVendeSuelto, admiteSurtida, soloCajaCerrada, familiaDeVariante, pasoSuelto, PASO_SUELTO,
+    SUELTO, SURTIDA, SOLO_CAJA, CAJA_AL_COMPLETAR, admiteUnidades, seVendeSuelto, cajaAlCompletar, admiteSurtida, soloCajaCerrada, familiaDeVariante, pasoSuelto, PASO_SUELTO,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = global.Formatos;
@@ -9867,6 +9878,8 @@ function updCartUI(){
     document.getElementById('cf-items').textContent = totalCajas + ' caja' + (totalCajas > 1 ? 's' : '');
     document.getElementById('cf-total').textContent = fmt(tot);
   } else {
+    /* 04/12/2026 · toallitas caja o unidad: con solo unidades sueltas no hay cajas, pero hay importe (la barra de abajo lee este total) */
+    document.getElementById('cf-total').textContent = fmt(tot);
     f.classList.add('hidden');
     b.style.display = 'none';
   }
@@ -9897,7 +9910,8 @@ function openCart(){
       } else if (it.modo === 'mix'){
         det = 'Caja mixta: ' + it.mix.map(function(m){ return m.cant + ' ' + m.nombre; }).join(' + ');
       } else {
-        det = it.cantidad + ' caja' + (it.cantidad > 1 ? 's' : '') + ' &times; ' + it.uc + ' un';
+        det = it.modo === 'sueltas' ? (it.unidades || 0) + ' unidades sueltas'   /* 04/12/2026 · toallitas caja o unidad */
+          : it.cantidad + ' caja' + (it.cantidad > 1 ? 's' : '') + ' &times; ' + it.uc + ' un';
       }
       var ofKeyC = it.tipo === 'familia' ? it.familiaKey : it.ean;
       var ofC = getOferta(ofKeyC);
@@ -9912,7 +9926,7 @@ function openCart(){
       return '<div class="cit">' +
         '<img class="citimg" src="' + img + '" onerror="this.style.display=\'none\'">' +
         '<div class="citinfo">' +
-          '<div class="citnombre">' + it.nombre + ' <span style="color:var(--gl);font-weight:400">&times;' + it.cantidad + '</span></div>' +
+          '<div class="citnombre">' + it.nombre + ' <span style="color:var(--gl);font-weight:400">&times;' + (it.modo === 'sueltas' ? (it.unidades || 0) + ' un.' : it.cantidad) + '</span></div>' +
           '<div class="citdet">' + det + '</div>' + (window.qrMarcasRenglon ? qrMarcasRenglon(it) : '') +
           citPrecioHtml +
         '</div>' +
@@ -9970,7 +9984,8 @@ function renderResumen(){
     else if (it.modo === 'mix')
       det = it.cantidad + ' caja' + (it.cantidad>1?'s':'') + ' mixta &mdash; ' + it.mix.map(function(m){ return m.cant+' '+m.nombre; }).join(', ');
     else
-      det = it.cantidad + ' caja' + (it.cantidad>1?'s':'') + ' &times; ' + it.uc + ' un = ' + (it.cantidad*it.uc) + ' unidades';
+      det = it.modo === 'sueltas' ? (it.unidades || 0) + ' unidades sueltas'   /* 04/12/2026 · toallitas caja o unidad */
+        : it.cantidad + ' caja' + (it.cantidad>1?'s':'') + ' &times; ' + it.uc + ' un = ' + (it.cantidad*it.uc) + ' unidades';
     var ofKeyR = it.tipo === 'familia' ? it.familiaKey : it.ean;
     var ofR = getOferta(ofKeyR);
     var ofAplicaR = ofR && (ofR.tipo === 'simple' || it.cantidad >= ofR.minBultos);
@@ -10727,7 +10742,7 @@ window.QR.openCart = function(){
     b.textContent = '🗑️ Vaciar el pedido';
     b.onclick = function(){
       showModal({ type:'warn', icon:'🗑️', title:'¿Vaciar el pedido?',
-        msg:'Se borran las ' + QR.totalCajas() + ' cajas que cargaste. El pedido de artículos habituales no se toca.',
+        msg:(QR.totalCajas() ? 'Se borran las ' + QR.totalCajas() + ' cajas que cargaste' : 'Se borran las unidades sueltas que cargaste') + '. El pedido de artículos habituales no se toca.',
         btn:'Sí, vaciar', btn2:'No', onBtn:'QR.vaciarTodo' });
     };
     pie.appendChild(b);
@@ -11035,7 +11050,7 @@ window.QR.chgSuelto = function(ean, d){
   }
   /* Al llegar a una caja entera conviene decirlo: sale más barato y el
      depósito no tiene que abrir una caja al pedo. */
-  if (nu >= p.uc && d > 0) {
+  if (nu >= p.uc && d > 0 && !(window.Formatos && Formatos.cajaAlCompletar && Formatos.cajaAlCompletar(ean))) {
     if (window.showToast) showToast('Con ' + p.uc + ' unidades ya es una caja entera: conviene cargarla como caja cerrada.', 'info');
   }
   if (nu <= 0) E.carrito = E.carrito.filter(function(i){ return !(i.ean === ean && i.modo === 'sueltas'); });
@@ -11779,6 +11794,37 @@ window.QR.surtidasIncompletas = function () {
     '.cit-inc{display:inline-block;margin-top:3px;background:#fff7ed;color:#92400e;border:1px solid #f59e0b;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800}';
   document.head.appendChild(css);
 })();
+
+/* 04/12/2026 · toallitas caja o unidad — unidades sueltas que completan una caja pasan a CAJA CERRADA (Formatos.CAJA_AL_COMPLETAR): 30 paquetes del
+   x100 = 1 caja, que en Depósito lleva etiqueta como cualquier caja. Lo que sobra sigue suelto (sin etiqueta). Solo con
+   cajas cerradas disponibles (una caja abierta no se vende como cerrada); si no hay, quedan sueltas. */
+(function () {
+  if (!window.QR || !QR.chgSuelto) return;
+  var _su = QR.chgSuelto;
+  function juntar(ean) {
+    if (!(window.Formatos && Formatos.cajaAlCompletar && Formatos.cajaAlCompletar(ean))) return;
+    var it = itemSuelto(ean); if (!it) return;
+    var uc = Number(it.uc) || 0; if (uc <= 1) return;
+    var k = Math.floor((Number(it.unidades) || 0) / uc); if (k <= 0) return;
+    var libres = (typeof gStock === "function" ? gStock(ean) : 0) - getCarritoQty(ean);
+    k = Math.min(k, libres); if (k <= 0) return;
+    var antes = getCarritoQty(ean);
+    QR.chgQty(ean, k);                                   /* la caja entra por el camino de siempre (stock, precio, repintado) */
+    var puestas = getCarritoQty(ean) - antes; if (puestas <= 0) return;
+    var resto = (Number(it.unidades) || 0) - puestas * uc;
+    if (resto > 0) it.unidades = resto;
+    else E.carrito = E.carrito.filter(function (i) { return !(i.ean === ean && i.modo === "sueltas"); });
+    updCartUI();
+    if (window.showToast) showToast(puestas * uc + " paquetes = " + (puestas === 1 ? "1 caja cerrada" : puestas + " cajas cerradas") +
+      ": quedó cargada como caja" + (resto > 0 ? " y " + resto + " suelto" + (resto === 1 ? "" : "s") : "") + ".", "info");
+  }
+  QR.chgSuelto = function (ean, d) {
+    var r = _su.apply(this, arguments);
+    if (d > 0) { try { juntar(ean); } catch (e) { console.warn("[caja-al-completar]", e); } }
+    return r;
+  };
+})();
+/* fin toallitas */
 
 })();
 </script>
@@ -14788,7 +14834,10 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
       if (enQr) {
         const total = (($("cf-total") || {}).textContent || "$0");
         barra.classList.toggle("vacia", !carrito.length);
-        $("v2BarA").textContent = carrito.length ? `${carrito.length} producto${carrito.length === 1 ? "" : "s"} · ${cajas} caja${cajas === 1 ? "" : "s"}` : "Tu pedido está vacío";
+        /* 04/12/2026 · toallitas caja o unidad: las unidades sueltas también cuentan («18 un.», «3 cajas + 18 un.») */
+        const unSueltas = carrito.reduce((a, i) => a + (i.modo === "sueltas" ? (Number(i.unidades) || 0) : 0), 0);
+        const cantTxt = [cajas ? cajas + " caja" + (cajas === 1 ? "" : "s") : "", unSueltas ? unSueltas + " un." : ""].filter(Boolean).join(" + ") || "0 cajas";
+        $("v2BarA").textContent = carrito.length ? `${carrito.length} producto${carrito.length === 1 ? "" : "s"} · ${cantTxt}` : "Tu pedido está vacío";
         $("v2BarT").textContent = carrito.length ? total : "$0";
         /* Ayuda de venta: lo que falta para una promo, o cuántas se activaron. */
         const pi = seguro(() => QR.promoInfo && QR.promoInfo()) || {};
@@ -14866,7 +14915,10 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
       const n = enQr ? QR.totalCajas() : lineas().length;
       seguro(() => confirmApp({
         titulo: enQr ? "¿Vaciar el carrito de Queruclor?" : "¿Borrar los artículos habituales?",
-        mensaje: enQr ? (n === 1 ? "Se saca <b>1 caja</b>" : "Se sacan las <b>" + n + " cajas</b>") + " de Queruclor. Lo de artículos habituales no se toca."
+        mensaje: enQr ? (() => { /* 04/12/2026 · toallitas caja o unidad: también las unidades sueltas */
+          const u = ((window.QR && QR.getCarrito()) || []).reduce((a, i) => a + (i.modo === "sueltas" ? (Number(i.unidades) || 0) : 0), 0);
+          const que = [n ? (n === 1 ? "1 caja" : n + " cajas") : "", u ? (u === 1 ? "1 unidad suelta" : u + " unidades sueltas") : ""].filter(Boolean).join(" y ") || "0 cajas";
+          return (n + u === 1 ? "Se saca <b>" : "Se sacan <b>") + que + "</b>"; })() + " de Queruclor. Lo de artículos habituales no se toca."
                       : (n === 1 ? "Se borra <b>1 renglón</b>" : "Se borran los <b>" + n + " renglones</b>") + " cargados. Queruclor no se toca.",
         si: "SÍ, VACIAR", no: "NO, DEJAR"
       }, () => {
