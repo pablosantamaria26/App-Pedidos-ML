@@ -7884,7 +7884,13 @@ body{ padding-bottom:22px; }
      hay que dibujarla en un canvas para meterla en el PDF, y eso SÍ exige
      CORS. Se pide al servidor local, que la trae una vez y la cachea
      (`/local/foto-proxy/<ean>.jpg`, servidor-compartido.js). */
+  /* 11/12/2026 · catálogo con fotos rápido: primero la copia liviana de Supabase (~20 KB, la misma que muestra la pantalla); el intermediario del
+     Worker (la foto ORIGINAL del proveedor, hasta 2 MB cada una) queda solo de respaldo (fotoAlt). */
   function fotoDe(p) {
+    if (p.ean && global.QR_FOTOS_BASE) return global.QR_FOTOS_BASE + p.ean + ".jpg";
+    return fotoAlt(p);
+  }
+  function fotoAlt(p) {
     if (p.imagen && /^https?:\/\//i.test(p.imagen)) return (global.QR_PROD_API || "") + "/local/foto-proxy/" + p.ean + ".jpg";
     return p.imagen || (p.ean ? (global.qrFotoUrl ? qrFotoUrl(p.ean) : p.ean + ".jpg") : "");
   }
@@ -7893,7 +7899,15 @@ body{ padding-bottom:22px; }
   function itemsPublicados(lista) {
     const cat = (global.Catalogo && Catalogo.todos()) || [];
     const ofs = (global.Ofertas && Ofertas.vigentes) ? Ofertas.vigentes() : [];
-    const ofertaDe = ean => ofs.find(o => o.key === ean);
+    /* 11/12/2026 · catálogo con fotos rápido: las ofertas de los productos con aromas se cargan por familiaKey (igual que la pantalla del vendedor):
+       se busca por EAN y, si no hay, por la familia a la que pertenece el EAN. */
+    const famDe = (() => {
+      /* QR.catalogo es la lista armada de la pantalla (CATALOGO_CURADO es local de su módulo, no se ve desde acá) */
+      const m = {}, cur = (global.QR && Array.isArray(QR.catalogo) && QR.catalogo.length ? QR.catalogo : null) || global.CATALOGO_CURADO || [];
+      (Array.isArray(cur) ? cur : []).forEach(p => { if (p && p.tipo === "familia" && p.familiaKey) (p.variantes || []).forEach(v => { m[String(v.ean)] = p.familiaKey; }); });
+      return ean => m[String(ean)] || null;
+    })();
+    const ofertaDe = ean => ofs.find(o => o.key === ean) || (famDe(ean) ? ofs.find(o => o.key === famDe(ean)) : null) || null;
     /* Solo lo que el vendedor puede vender hoy, con la MISMA regla que su
        app (QRVendedor.vendible): un artículo que nunca se habilitó no entra,
        aunque esté en la lista del proveedor. */
@@ -7911,9 +7925,10 @@ body{ padding-bottom:22px; }
         ean: p.ean, nombre: p.nombreCompleto || p.nombre, uc: p.uc || 1, marca: String(p.marca || "").trim(),
         cat: global.QRVendedor && QRVendedor.categoria ? QRVendedor.categoria(p.nombreCompleto || p.nombre) : "OTROS",
         precioUnit, precioBulto: perf ? perf.precioBulto : p.precioBulto,
-        minCajas: perf ? perf.minCajas : null, foto: fotoDe(p),
+        minCajas: perf ? perf.minCajas : null, foto: fotoDe(p), fotoAlt: fotoAlt(p),
         oferta: of ? { pct: of.pct, ribbon: String(of.ribbon || "").replace(/[^\x20-\xFF]/g, "").trim() || null, fin: of.fin,
-          desde: of.tipo === "volumen" && of.minBultos > 0 ? of.minBultos : null, precioUnit: ofertaVale ? conOferta : null } : null,
+          desde: of.tipo === "volumen" && of.minBultos > 0 ? of.minBultos : null, precioUnit: ofertaVale ? conOferta : null,
+          precioBulto: ofertaVale && p.precioBulto > 0 ? Math.round(p.precioBulto * (1 - of.pct / 100) * 100) / 100 : null } : null,
       };
     }).sort((a, b) => a.nombre.localeCompare(b.nombre));
   }
@@ -7980,18 +7995,30 @@ body{ padding-bottom:22px; }
      Uno por uno, 203 artículos tardan minutos. Un cliente que pide el
      catálogo no puede esperar eso. Se cachea además por URL: generar
      vista previa y después el PDF de verdad no vuelve a bajar nada. */
-  const cacheImg = new Map();
-  async function imagenCacheada(src) {
-    if (!src) return null;
-    if (cacheImg.has(src)) return cacheImg.get(src);
-    const p = PdfMin.imagenDesde(src, 260).catch(() => null);   // nítida impresa (cuadro de ~54 pt)
-    cacheImg.set(src, p);
+  const cacheImg = new Map(), fallidas = new Set();
+  /* 11/12/2026 · catálogo con fotos rápido: plazo por foto (una colgada ya no deja «Generando…» para siempre), respaldo en el intermediario si la
+     liviana falla, y un fallo se recuerda SOLO dentro de la misma generación: la próxima vuelve a pedirla. */
+  const PLAZO_FOTO = 8000;
+  const conPlazo = (p, ms) => new Promise(res => { const t = setTimeout(() => res(null), ms); Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, () => { clearTimeout(t); res(null); }); });
+  async function imagenCacheada(src, alt) {
+    const k = src || alt;
+    if (!k) return null;
+    if (cacheImg.has(k)) return cacheImg.get(k);
+    const p = (async () => {
+      let img = src ? await conPlazo(PdfMin.imagenDesde(src, 260), PLAZO_FOTO) : null;   // nítida impresa (cuadro de ~54 pt)
+      if (!img && alt && alt !== src) img = await conPlazo(PdfMin.imagenDesde(alt, 260), PLAZO_FOTO * 2);
+      if (!img) fallidas.add(k);
+      return img;
+    })();
+    cacheImg.set(k, p);
     return p;
   }
-  async function precargarFotos(items, tope) {
+  async function precargarFotos(items, tope, progreso) {
+    fallidas.forEach(k => cacheImg.delete(k)); fallidas.clear();
     const cola = items.slice();
-    const trabajador = async () => { let it; while ((it = cola.shift())) await imagenCacheada(it.foto); };
-    await Promise.all(Array.from({ length: Math.min(tope || 12, items.length) }, trabajador));
+    let hechas = 0;
+    const trabajador = async () => { let it; while ((it = cola.shift())) { await imagenCacheada(it.foto, it.fotoAlt); hechas++; if (progreso) { try { progreso(hechas, items.length); } catch (e) {} } } };
+    await Promise.all(Array.from({ length: Math.min(tope || 6, items.length) }, trabajador));
   }
 
   /* ── Catálogo con fotos ─────────────────────────────────────────────
@@ -8062,7 +8089,8 @@ body{ padding-bottom:22px; }
     opts = opts || {};
     const items = itemsPublicados(opts.lista);
     if (!items.length) throw new Error("No hay artículos publicados para armar el catálogo.");
-    if (!opts.sinFotos) await precargarFotos(items, 12);
+    if (!opts.sinFotos) await precargarFotos(items, 6, opts.progreso);
+    if (opts.progreso) { try { opts.progreso(items.length, items.length, "pdf"); } catch (e) {} }
     const d = PdfMin.crear();
 
     /* Medidas de la tarjeta. */
@@ -8070,7 +8098,7 @@ body{ padding-bottom:22px; }
     const ANCHO_NOMBRE = X_PANEL - 12 - X_TXT, T_NOM = 10.8, L_NOM = 13.2, ALTO_MIN = 96, SEP = 7, ALTO_BANDA = 28;
     const fila = it => {
       const lineas = partir(d, nombreLindo(it), ANCHO_NOMBRE, T_NOM, true, 99);
-      const altoTxt = 12 + lineas.length * L_NOM + (it.marca ? 12 : 0) + 12 + (it.oferta && it.oferta.precioUnit != null ? 20 : 0) + 8;
+      const altoTxt = 12 + lineas.length * L_NOM + (it.marca ? 12 : 0) + 12 + (it.oferta && it.oferta.precioUnit != null ? 34 : 0) + 8;
       return { it, lineas, alto: Math.max(ALTO_MIN, altoTxt) };
     };
 
@@ -8093,7 +8121,7 @@ body{ padding-bottom:22px; }
     /* Segunda pasada: dibujar. */
     for (let h = 0; h < hojas.length; h++) {
       if (h) d.pagina();
-      await cabeceraCat(d, opts.lista, opts.clienteNombre);
+      await cabeceraCat(d, opts.lista, opts.lista === "perfumeria" ? opts.clienteNombre : null);   /* 11/12/2026 · catálogo con fotos rápido: la General es igual para todos */
       for (const b of hojas[h]) {
         if (b.banda) {
           caja(d, M, b.y, DER - M, ALTO_BANDA, 6, { relleno: FONDO });
@@ -8105,7 +8133,7 @@ body{ padding-bottom:22px; }
         /* Foto ENTERA: escala = el menor entre ancho/ancho y alto/alto
            (object-fit: contain), centrada, con margen interior. */
         const fx = M + 10, fy = yy + 8, fw = ANCHO_FOTO, fh = alto - 16, PAD = 5;
-        const img = opts.sinFotos ? null : await imagenCacheada(it.foto);
+        const img = opts.sinFotos ? null : await imagenCacheada(it.foto, it.fotoAlt);
         if (img && img.ancho > 0 && img.alto > 0) {
           const k = Math.min((fw - 2 * PAD) / img.ancho, (fh - 2 * PAD) / img.alto);
           const w = img.ancho * k, hh = img.alto * k;
@@ -8124,9 +8152,15 @@ body{ padding-bottom:22px; }
           const et = "OFERTA " + (it.oferta.ribbon || it.oferta.pct + "% OFF"), we = d.medir(et, 7.4, true) + 12;
           caja(d, X_TXT, ty + 3, we, 13, 3, { relleno: NARANJA });
           d.texto(X_TXT + 6, ty + 12.4, et, { size: 7.4, bold: true, color: "#ffffff" });
-          const cond = money(it.oferta.precioUnit) + " / un." + (it.oferta.desde ? " desde " + it.oferta.desde + " cajas" : "") +
-            (it.oferta.fin ? " · hasta el " + it.oferta.fin.split("-").reverse().join("/") : "");
+          /* 11/12/2026 · catálogo con fotos rápido: precio con oferta (unidad y caja) junto a la etiqueta; el MÍNIMO de cajas que pide la oferta y la
+             vigencia en un segundo renglón, en negrita: antes iba todo en uno y se cortaba (la fecha quedaba afuera). */
+          const of = it.oferta;
+          const cond = money(of.precioUnit) + " / un." + (of.precioBulto != null ? " · " + money(of.precioBulto) + " / caja" : "");
           d.texto(X_TXT + we + 6, ty + 12.4, d.recortar(cond, ANCHO_NOMBRE - we - 6, 7.6, true), { size: 7.6, bold: true, color: NARANJA });
+          ty += 14;
+          const minimo = of.desde ? "Mínimo " + of.desde + (of.desde === 1 ? " caja" : " cajas") + " para el precio de oferta" : "Sin mínimo de cajas";
+          const cond2 = minimo + (of.fin ? " · hasta el " + of.fin.split("-").reverse().join("/") : "");
+          d.texto(X_TXT, ty + 12.4, d.recortar(cond2, ANCHO_NOMBRE, 7.2, true), { size: 7.2, bold: true, color: NARANJA });
         }
         /* Panel de precio. Perfumerías: el mínimo va JUNTO al precio especial
            (no es un precio incondicional). */
@@ -8134,6 +8168,7 @@ body{ padding-bottom:22px; }
         caja(d, px, py, ANCHO_PANEL, ph, 5, { relleno: "#f1f8f4" });
         const medio = py + ph / 2;
         if (it.minCajas) d.texto(cxr, medio - 22, "Llevando " + it.minCajas + (it.minCajas === 1 ? " caja" : " cajas") + " o más", { size: 7.6, bold: true, color: GRIS, align: "right" });
+        else if (it.oferta && it.oferta.precioUnit != null) d.texto(cxr, medio - 22, "Precio de lista", { size: 7.2, color: GRIS2, align: "right" });   /* 11/12/2026 · catálogo con fotos rápido */
         const precio = money(it.precioUnit);
         d.texto(cxr - d.medir(" / un.", 9, true), medio - 3, precio, { size: 15, bold: true, color: VERDE, align: "right" });
         d.texto(cxr, medio - 3, " / un.", { size: 9, bold: true, color: VERDE, align: "right" });
@@ -8142,7 +8177,7 @@ body{ padding-bottom:22px; }
       }
       pieCat(d, h + 1, hojas.length);
     }
-    return { doc: d, nombre: "Catalogo_Queruclor" + (opts.lista === "perfumeria" ? "_Perfumerias" : "") + ".pdf" };
+    return { doc: d, nombre: "Catalogo_Queruclor" + (opts.lista === "perfumeria" ? "_Perfumerias" : "") + ".pdf", paginas: hojas.length, articulos: items.length };
   }
 
   /* ── Lista compacta (sin fotos) ───────────────────────────────────── */
@@ -8152,11 +8187,11 @@ body{ padding-bottom:22px; }
     if (!items.length) throw new Error("No hay artículos publicados para armar la lista.");
     const d = PdfMin.crear();
     const titulo = "Lista de precios Queruclor" + (opts.lista === "perfumeria" ? " · Perfumerías" : "");
-    const sub = opts.clienteNombre ? "Para " + opts.clienteNombre : null;
+    const sub = opts.lista === "perfumeria" && opts.clienteNombre ? "Para " + opts.clienteNombre : null;   /* 11/12/2026 · catálogo con fotos rápido */
     let hoja = 1, y;
     /* Columnas que no se pisan (antes «mín.» se encimaba con el precio):
        artículo | caja | condición (mínimo y/u oferta) | precio un. | precio caja. */
-    const X = { art: M + 12, caja: M + 292, cond: M + 332, un: DER - 92, bulto: DER - 14 };
+    const X = { art: M + 12, caja: M + 252, cond: M + 292, un: DER - 92, bulto: DER - 14 };   /* 11/12/2026 · catálogo con fotos rápido: columna de oferta más ancha */
     const ANCHO_ART = X.caja - X.art - 10, ANCHO_COND = X.un - 52 - X.cond;
     const COLS = [{ txt: "Artículo", align: "left" }, { txt: "Caja", align: "left" }, { txt: opts.lista === "perfumeria" ? "Mínimo / oferta" : "Oferta", align: "left" },
       { txt: "Precio un.", align: "right" }, { txt: "Precio caja", align: "right" }];
@@ -8170,11 +8205,17 @@ body{ padding-bottom:22px; }
       if (enHoja >= POR_HOJA) { pie(d, hoja, hojas); d.pagina(); hoja++; enHoja = 0; await abrir(); }
       if (enHoja % 2 === 1) d.rect(M + 0.6, y + 1, DER - M - 1.2, FILA, "#f6f8f7");
       const of = it.oferta && it.oferta.precioUnit != null ? it.oferta : null;
-      const cond = [it.minCajas ? "mín. " + it.minCajas + (it.minCajas === 1 ? " caja" : " cajas") : "",
-        of ? "oferta " + money(of.precioUnit) + (of.desde ? " desde " + of.desde : "") : ""].filter(Boolean).join(" · ");
+      /* 11/12/2026 · catálogo con fotos rápido: con oferta, dos renglones: «oferta $X» y debajo «mín. N cajas · hasta dd/mm» (antes se cortaba el mínimo) */
+      const minTxt = n => "mín. " + n + (n === 1 ? " caja" : " cajas");
+      const cond = of ? "oferta " + money(of.precioUnit) : (it.minCajas ? minTxt(it.minCajas) : "");
+      const cond2 = of ? [of.desde ? minTxt(of.desde) : (it.minCajas ? minTxt(it.minCajas) : "sin mínimo"), of.fin ? "hasta " + of.fin.slice(8, 10) + "/" + of.fin.slice(5, 7) : ""].filter(Boolean).join(" · ") : "";
       d.texto(X.art, y + 12.6, d.recortar(nombreCorto(it.nombre), ANCHO_ART, 8, false), { size: 8, color: TINTA });
       d.texto(X.caja, y + 12.6, "x " + it.uc, { size: 7.8, color: GRIS });
-      if (cond) d.texto(X.cond, y + 12.6, d.recortar(cond, ANCHO_COND, 7.2, !!of), { size: 7.2, bold: !!of, color: of ? "#ea580c" : GRIS });
+      if (cond && !cond2) d.texto(X.cond, y + 12.6, d.recortar(cond, ANCHO_COND, 7.2, !!of), { size: 7.2, bold: !!of, color: of ? "#ea580c" : GRIS });
+      if (cond && cond2) {
+        d.texto(X.cond, y + 8.8, d.recortar(cond, ANCHO_COND, 7, true), { size: 7, bold: true, color: "#ea580c" });
+        d.texto(X.cond, y + 15.8, d.recortar(cond2, ANCHO_COND, 6.4, true), { size: 6.4, bold: true, color: "#ea580c" });
+      }
       d.texto(X.un, y + 12.6, money(it.precioUnit), { size: 8.2, bold: true, color: TINTA, align: "right" });
       d.texto(X.bulto, y + 12.6, money(it.precioBulto), { size: 8.2, color: VERDE, align: "right" });
       y += FILA; enHoja++;
@@ -8204,11 +8245,12 @@ body{ padding-bottom:22px; }
   }
 
   /* ── El texto que acompaña (WhatsApp) ─────────────────────────────── */
+  /* 11/12/2026 · catálogo con fotos rápido: mensaje genérico, sin el nombre del cliente (el mismo texto sirve para cualquiera y se reenvía). */
   function texto(tipo, o) {
     const e = empresaNombre();
-    const quien = o.clienteNombre ? "Hola " + o.clienteNombre + ", " : "Hola, ";
-    if (tipo === "catalogo") return `*${e}*\n_Catálogo Queruclor_\n\n${quien}te paso el catálogo con fotos y precios.\n${fh()}`;
-    return `*${e}*\n_Lista de precios Queruclor_\n\n${quien}te paso la lista de precios.\n${fh()}`;
+    const hoy = fecha2().split(" · ")[0];
+    if (tipo === "catalogo") return `*${e}*\n_Catálogo Queruclor_\n\n¡Hola! Te compartimos el catálogo Queruclor con fotos y precios vigentes al ${hoy}.\nEn las ofertas figura el mínimo de cajas para acceder al precio promocional.\nCualquier consulta o pedido, escribinos por acá. ¡Gracias!`;
+    return `*${e}*\n_Lista de precios Queruclor_\n\n¡Hola! Te compartimos la lista de precios Queruclor vigente al ${hoy}.\nCualquier consulta o pedido, escribinos por acá. ¡Gracias!`;
   }
 
   async function armar(tipo, o) {
@@ -8320,29 +8362,59 @@ body{ padding-bottom:22px; }
      celular — el mismo atributo que ya usa toda la pantalla de Queruclor
      en ui-v2.js/ui-v2.css para decidir qué se ve. */
 
-  let generando = false;
+  /* 11/12/2026 · catálogo con fotos rápido: navigator.share exige un toque RECIENTE del usuario (Chrome ~5 s). Antes se llamaba después de bajar
+     catálogo, ofertas y todas las fotos → el navegador lo rechazaba y salía «No se pudo compartir» (sin botón Descargar).
+     Ahora se GENERA primero (con avance) y después aparecen «Enviar por WhatsApp» (share con un toque nuevo) y «Descargar». */
+  let generando = false, listo = null, turno = 0;
   async function elegir(lista, formato) {
-    if (generando) return;
-    generando = true;
+    if (generando) { pintar({ estado: "generando" }); return; }
+    generando = true; listo = null;
+    const mio = ++turno;
     pintar({ estado: "generando" });
     try {
       const rc = window.Catalogo && Catalogo.traer ? await Catalogo.traer().catch(() => ({ estado: "error" })) : { estado: "al-dia" };
       if (window.Ofertas && Ofertas.traer) await Ofertas.traer().catch(() => {});
       if (rc && rc.estado === "sin-servidor") { pintar({ estado: "sin-conexion" }); generando = false; return; }
       const cliActual = window.QR && QR.estado && QR.estado.cli;
-      const o = { lista, clienteId: (cliActual && cliActual.id) || null, clienteNombre: (cliActual && cliActual.nombre) || null };
       const tipo = formato === "fotos" ? "catalogo" : "compacta";
-      if (CatalogoDoc.puedeCompartirArchivos()) {
-        const r = await CatalogoDoc.compartir(tipo, o);
-        pintar({ estado: r ? "compartido" : "fallo" });
-      } else {
-        const nombre = await CatalogoDoc.descargar(tipo, o);
-        pintar({ estado: "descargado", nombre });
-      }
+      const o = { lista, clienteId: (cliActual && cliActual.id) || null, clienteNombre: (cliActual && cliActual.nombre) || null,
+        progreso: (n, total, fase) => { if (mio === turno) pintar({ estado: "generando", n, total, fase }); } };
+      const r = await CatalogoDoc.armar(tipo, o);
+      if (mio !== turno) { generando = false; return; }
+      listo = { file: new File([r.doc.blob()], r.nombre, { type: "application/pdf" }), nombre: r.nombre, tipo, o, lista, formato, paginas: r.paginas || null, articulos: r.articulos || null };
+      pintar({ estado: "listo" });
     } catch (e) {
       pintar({ estado: "error", motivo: String(e.message || e) });
     }
     generando = false;
+  }
+  /* El toque en «Enviar por WhatsApp» ES el gesto del usuario: nada asíncrono antes del share. */
+  function enviar() {
+    if (!listo) return;
+    if (!CatalogoDoc.puedeCompartirArchivos()) return bajar();
+    let p;
+    try { p = navigator.share({ files: [listo.file], text: CatalogoDoc.texto(listo.tipo, listo.o) }); }
+    catch (e) { return fallo(e); }
+    Promise.resolve(p).then(() => pintar({ estado: "compartido" }), fallo);
+  }
+  function fallo(e) {
+    if (e && e.name === "AbortError") { pintar({ estado: "listo", nota: "Se canceló el envío. Podés volver a intentarlo o descargarlo." }); return; }
+    pintar({ estado: "listo", nota: "El teléfono no dejó compartirlo (" + ((e && e.name) || "error") + "). Probá de nuevo o usá «Descargar»." });
+  }
+  function bajar() {
+    if (!listo) return;
+    const url = URL.createObjectURL(listo.file);
+    const a = document.createElement("a");
+    a.href = url; a.download = listo.nombre;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    pintar({ estado: "descargado", nombre: listo.nombre });
+  }
+  function verPdf() {
+    if (!listo) return;
+    const url = URL.createObjectURL(listo.file);
+    window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   function habilitadoPerfumeria() {
@@ -8382,8 +8454,10 @@ body{ padding-bottom:22px; }
 
   let elLista = "general", elForm = null;
   function abrir() {
-    elLista = "general"; elForm = null;
+    if (!generando) listo = null;
+    elLista = listo ? listo.lista : "general"; elForm = listo ? listo.formato : null;
     document.body.insertAdjacentHTML("beforeend", html());
+    if (listo) pintar({ estado: "listo" }); else if (generando) pintar({ estado: "generando" });   /* 11/12/2026 · catálogo con fotos rápido: reabrir no traba ni pierde lo generado */
     $("ccCerrar").onclick = cerrar;
     $("ccOv").onclick = e => { if (e.target.id === "ccOv") cerrar(); };
     document.querySelectorAll("#ccOv [data-lista]").forEach(b => { b.onclick = () => { elLista = b.dataset.lista; marcar(); }; });
@@ -8398,15 +8472,25 @@ body{ padding-bottom:22px; }
 
   function pintar(st) {
     const el = $("ccEstado"); if (!el) return;
+    const gen = st.total ? (st.fase === "pdf" ? "⏳ Armando el PDF…" : "⏳ Bajando fotos (" + st.n + " de " + st.total + ")…") : "⏳ Generando… podés cerrar y volver, sigue solo.";
     const MSG = {
-      generando: "⏳ Generando… no cierres esta pantalla.",
+      generando: gen,
       compartido: "✅ Listo. Se abrió el menú para compartir con el PDF adjunto.",
       fallo: "⚠️ No se pudo compartir. Probá «Descargar» y adjuntalo a mano.",
       descargado: "✅ Se descargó el PDF. Adjuntalo en WhatsApp desde tus archivos.",
       "sin-conexion": "⚠️ No se pudo actualizar los precios (sin conexión). No se generó nada: reintentá cuando vuelva la señal.",
       error: "⚠️ No se pudo generar: " + (st.motivo || ""),
+      listo: "✅ " + (listo && listo.tipo === "catalogo" ? "Catálogo con fotos" : "Lista de precios") + " listo" + (listo && listo.articulos ? " · " + listo.articulos + " artículos" : "") + (listo && listo.paginas ? " · " + listo.paginas + " página" + (listo.paginas === 1 ? "" : "s") : "") + (listo && listo.lista === "perfumeria" ? " · Perfumerías" : ""),
     };
-    el.innerHTML = `<p class="cc-estado cc-${esc(st.estado)}">${esc(MSG[st.estado] || "")}</p>`;
+    let botones = "";
+    if (st.estado === "listo" || st.estado === "compartido" || st.estado === "descargado") {
+      const share = CatalogoDoc.puedeCompartirArchivos();
+      botones = `<div class="cc-acc">${share ? '<button type="button" class="cc-env" id="ccEnviar">📤 Enviar por WhatsApp</button>' : ""}<button type="button" class="cc-baj" id="ccBajar">⬇️ Descargar</button>${share ? "" : '<button type="button" class="cc-baj" id="ccVer">👁 Ver</button>'}</div>`;
+    }
+    el.innerHTML = `<p class="cc-estado cc-${esc(st.estado)}">${esc(MSG[st.estado] || "")}</p>${st.nota ? `<p class="cc-nota">${esc(st.nota)}</p>` : ""}${botones}`;
+    if ($("ccEnviar")) $("ccEnviar").onclick = enviar;
+    if ($("ccBajar")) $("ccBajar").onclick = bajar;
+    if ($("ccVer")) $("ccVer").onclick = verPdf;
   }
 
   const CSS = `
@@ -8428,6 +8512,9 @@ body{ padding-bottom:22px; }
   .cc-op.on{border-color:#0c4c91;background:#eff6ff;font-weight:700}
   .cc-nota{font-size:11px;color:#b45309;margin:6px 0 0}
   .cc-estado{margin-top:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;background:#f1f5f9}
+  .cc-acc{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .cc-env{flex:1 1 180px;padding:13px 14px;border:none;border-radius:10px;background:#16a34a;color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+  .cc-baj{flex:1 1 120px;padding:13px 14px;border:1.5px solid #cbd5e1;border-radius:10px;background:#fff;color:#0f172a;font-size:13.5px;font-weight:700;cursor:pointer}
   @media (min-width:520px){.cc-ov{align-items:center}.cc-caja{border-radius:16px}}
   `;
   const st = document.createElement("style"); st.textContent = CSS; document.head.appendChild(st);
