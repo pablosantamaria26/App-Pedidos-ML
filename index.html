@@ -314,7 +314,8 @@
     return _fetch(input, opts);
   };
   function enviarPedido(opts) {
-    return _fetch(ORIGEN + "/local/pedido", conGen({ method: "POST", headers: { "Content-Type": "application/json" }, body: opts.body }))
+    /* 13/12/2026 · agregados a un pedido enviado: antes se perdía el plazo de 20 s de la cola (signal) y sin señal el envío podía quedar colgado. */
+    return _fetch(ORIGEN + "/local/pedido", conGen({ method: "POST", headers: { "Content-Type": "application/json" }, body: opts.body, signal: opts && opts.signal }))
       .then(function (r) {
         marcar(false);
         return r.clone().json().then(function (j) {
@@ -2429,6 +2430,7 @@ main { max-width: 540px; }
 
   <!-- ═══ PESTAÑA 1: NUEVO PEDIDO ═══ -->
   <main id="nuevoPedido">
+    <div id="qrAgBanner" class="agv-banner" hidden></div>
 
     <!-- Escribir a mano vs. elegir por foto: las dos formas de armar el
          mismo pedido, sin ocupar una pestaña propia arriba. -->
@@ -12528,7 +12530,8 @@ sendToGoogleForm = async function (p) {
   if (!esPedidoQueruclor(p.productos) && !p.carteraVista) return _origEnvio(p);
   let j = null;
   try {
-    const r = await fetch(QR_URL_PEDIDOS, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
+    const ctlQ = new AbortController(), tQ = setTimeout(() => ctlQ.abort(), 20000);   /* 13/12/2026 · agregados a un pedido enviado: sin plazo, sin señal el envío podía quedar colgado */
+    const r = await fetch(QR_URL_PEDIDOS, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p), signal: ctlQ.signal }).finally(() => clearTimeout(tQ));
     j = await r.clone().json().catch(() => null);
   } catch (e) { j = null; }
   if (j && j.status === "cartera_cambio") {
@@ -16155,6 +16158,255 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
   }
   window.QrRecompra = { traer, lista, pintar: pintarTarjeta, abrir, cerrar, corto, version: "2026-12-03" };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciar); else iniciar();
+})();
+</script>
+<style id="qrAgregadosCss">
+/* 13/12/2026 · agregados a un pedido enviado */
+.agv-velo{position:fixed;inset:0;background:rgba(15,23,42,.72);display:flex;align-items:flex-end;justify-content:center;z-index:100000;padding:0}
+@media (min-width:640px){.agv-velo{align-items:center;padding:16px}}
+.agv-hoja{background:#fff;color:#0f172a;width:min(560px,100%);border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));display:grid;gap:10px;box-shadow:0 -12px 40px rgba(0,0,0,.25);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-height:92vh;overflow:auto}
+@media (min-width:640px){.agv-hoja{border-radius:18px}}
+.agv-hoja h3{margin:0;font-size:20px;line-height:1.2}
+.agv-hoja p{margin:0;font-size:15px;line-height:1.45;color:#334155}
+.agv-op{display:grid;gap:3px;text-align:left;width:100%;min-height:56px;padding:12px 14px;border-radius:14px;border:2px solid #cbd5e1;background:#fff;color:#0f172a;cursor:pointer;font:inherit}
+.agv-op .agv-op-t{font-weight:800;font-size:16px}
+.agv-op small{font-size:13px;color:#475569;font-weight:600}
+.agv-op.agv-si{background:#0f7a43;border-color:#0f7a43;color:#fff}.agv-op.agv-si small{color:#dcfce7}
+.agv-op:active{transform:scale(.99)}
+.agv-x{min-height:46px;border:none;background:transparent;color:#475569;font:inherit;font-weight:700;font-size:15px;cursor:pointer}
+.agv-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:8px 12px 0;padding:10px 12px;border-radius:12px;background:#ecfdf5;border:1.5px solid #10b981;color:#065f46;font:700 13.5px/1.35 system-ui,sans-serif}
+.agv-banner[hidden]{display:none}
+.agv-banner b{color:#064e3b}.agv-banner .agv-bt{flex:1 1 230px;min-width:0}
+.agv-banner button{flex:none;margin-left:auto;min-height:36px;padding:6px 12px;border-radius:9px;border:1.5px solid #10b981;background:#fff;color:#065f46;font:700 12.5px system-ui,sans-serif;cursor:pointer}
+#qrAgRecientes .v2-hcard.agv-hijo{margin-left:18px;background:#f8fafc}
+#qrAgRecientes .agv-agregar{flex:none;min-height:40px;padding:8px 12px;border-radius:12px;border:1.5px solid #0f7a43;background:#fff;color:#0f7a43;font:800 13px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+#qrAgRecientes .v2-hest.gris{background:#e2e8f0;color:#334155}
+</style>
+<script id="qrAgregadosMod">
+/* ═══ AGREGADOS a un pedido ya enviado — 13/12/2026 · agregados a un pedido enviado ═══
+   Todo lo que decide la app es LOCAL (qué pedidos salieron de este teléfono); qué pasa con el pedido lo decide el servidor
+   con el pedido bloqueado (migración 071 / Worker queruclor-api /local/pedido/agregar) y la app solo lo cuenta. */
+(function () {
+  "use strict";
+  if (window.__qrAgregados) return; window.__qrAgregados = true;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const seguro = (fn, d) => { try { return fn(); } catch (e) { return d; } };
+  const VENTANA_MS = 6 * 3600e3, REG_KEY = "qr_enviados_recientes_v1", MAX_REG = 60;
+  const leerJ = (k, d) => seguro(() => JSON.parse(localStorage.getItem(k) || d), null) || JSON.parse(d);
+  const hhmm = t => seguro(() => new Date(t).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false }), "");
+  const fechaLinda = fe => seguro(() => new Date(fe + "T12:00:00").toLocaleDateString("es-AR", { weekday: "short", day: "2-digit", month: "2-digit" }), fe || "");
+  const haceCuanto = t => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? "un momento" : m < 60 ? m + " min" : Math.round(m / 60) + " h"; };
+  const nArt = txt => String(txt || "").split("\n").filter(l => l.trim()).length;
+  /* clientNames es un «let» de la app (no cuelga de window): se lee por nombre; si no está, el nombre que viajó en el pedido. */
+  const nombreCli = id => seguro(() => (typeof clientNames !== "undefined" && clientNames && clientNames[id] && clientNames[id].name) || "", "")
+    || seguro(() => (reg().filter(x => String(x.cliente) === String(id) && x.clienteNombre).pop() || {}).clienteNombre, "") || ("Cliente N° " + id);
+  const yoNombre = () => String(seguro(() => (window.Vendedores && Vendedores.yo()) || "", "") || localStorage.getItem("nombreVendedor") || "").trim().toUpperCase();
+  const fnv = str => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193); return (h >>> 0).toString(16); };
+  const toast = (m, tipo) => seguro(() => window.showToast && showToast(m, tipo || "ok"));
+
+  /* ── Registro local de lo que salió de este teléfono (para poder ofrecer «agregar») ── */
+  const reg = () => leerJ(REG_KEY, "[]").filter(x => x && x.sig);
+  const regGuardar = a => seguro(() => localStorage.setItem(REG_KEY, JSON.stringify(a.slice(-MAX_REG))));
+  function registrar(p) {
+    const a = reg().filter(x => x.sig !== p.sig && Date.now() - (x.t || 0) < 48 * 3600e3);
+    a.push({ sig: p.sig, cliente: String(p.numeroCliente), clienteNombre: p.clienteNombre || "", vendedor: String(p.nombreVendedor || "").toUpperCase(),
+      fecha: p.fechaEntrega || "", productos: p.productos || "", n: nArt(p.productos), t: p.timestamp || Date.now(), agregado_a: p.agregar_a ? p.agregar_a.sig : null });
+    regGuardar(a);
+  }
+  function anotarResultado(sig, res) {
+    const a = reg(); const x = a.find(y => y.sig === sig); if (!x) return;
+    x.resultado = res;
+    /* El original ya no se puede ampliar (estaba en Facturación…): no se ofrece más como destino. */
+    if (res && res.modo === "pedido_nuevo" && x.agregado_a) { const o = a.find(y => y.sig === x.agregado_a); if (o) o.cerrado = true; }
+    regGuardar(a);
+  }
+  /* Candidatos: pedidos (no agregados) de ESTE cliente y ESTE vendedor de las últimas 6 h, en la cola o ya enviados desde acá. */
+  function candidatos(cliente) {
+    const yo = yoNombre(), ahora = Date.now();
+    const enCola = new Set(leerJ("pedidosPendientes", "[]").map(x => x.sig)), sigs = leerJ("signaturesEnviadas", "{}");
+    return reg().filter(x => String(x.cliente) === String(cliente) && !x.agregado_a && !x.cerrado && ahora - (x.t || 0) < VENTANA_MS
+        && (!yo || String(x.vendedor || "").toUpperCase() === yo) && (enCola.has(x.sig) || !!sigs[x.sig]))
+      .sort((a, b) => (b.t || 0) - (a.t || 0)).map(x => Object.assign({}, x, { enCola: enCola.has(x.sig) }));
+  }
+
+  /* ── Hojas (sin confirm/prompt) ── */
+  function hoja(html, onClick) {
+    const v = document.createElement("div"); v.className = "agv-velo";
+    v.innerHTML = '<div class="agv-hoja" role="dialog" aria-modal="true">' + html + "</div>";
+    v.addEventListener("click", ev => { const b = ev.target.closest("button"); if (ev.target === v) return onClick(null, v); if (b) onClick(b, v); });
+    document.body.appendChild(v); return v;
+  }
+  /* Un aviso nunca se apila con el modal de «Horario límite»: espera a que lo cierren (hasta 2 min) y recién sale. */
+  const tapado = () => {
+    if (Date.now() - (S.tConfirm || 0) < 1200) return true;   // recién confirmó: «Horario límite» sale 500 ms después; se le da lugar primero
+    const m = $("lateModalOverlay"); return !!(m && getComputedStyle(m).display !== "none" && m.getClientRects().length);
+  };
+  const aviso = (titulo, html, intentos) => {
+    if (tapado() && (intentos || 0) < 400) return setTimeout(() => aviso(titulo, html, (intentos || 0) + 1), 300);
+    return hoja("<h3>" + esc(titulo) + "</h3><p>" + html + '</p><button type="button" class="agv-op agv-si" data-ok="1"><span class="agv-op-t">Entendido</span></button>', (b, v) => v.remove());
+  };
+  function preguntar(cands, cliente) {
+    return new Promise(res => {
+      const nom = nombreCli(cliente);
+      const card = c => '<button type="button" class="agv-op agv-si" data-sig="' + esc(c.sig) + '"><span class="agv-op-t">➕ Sí, sumarlo al pedido de las ' + esc(hhmm(c.t)) + "</span><small>" + esc(nom) + " · " + c.n + " artículo" + (c.n === 1 ? "" : "s") + " · entrega " + esc(fechaLinda(c.fecha)) + (c.enCola ? " · todavía por enviar" : "") + "</small></button>";
+      hoja("<h3>¿Es un agregado?</h3><p>Hace " + esc(haceCuanto(cands[0].t)) + " mandaste un pedido para <b>" + esc(nom) + "</b>. Si te olvidaste algo, se <b>suma a ese pedido</b> y Depósito lo arma todo junto.</p>" +
+        cands.slice(0, 3).map(card).join("") +
+        '<button type="button" class="agv-op" data-nuevo="1"><span class="agv-op-t">Es un pedido nuevo, aparte</span><small>Depósito lo arma por separado</small></button>' +
+        '<button type="button" class="agv-x" data-volver="1">Volver</button>', (b, v) => {
+          if (!b || b.dataset.volver) { v.remove(); return res(null); }
+          if (b.dataset.nuevo) { v.remove(); return res({ nuevo: true }); }
+          const c = cands.find(x => x.sig === b.dataset.sig); if (c) { v.remove(); res({ agregarA: c }); }
+        });
+    });
+  }
+
+  /* ── La decisión, antes de que corra el envío de siempre ── */
+  const S = { pendiente: null, preelegido: null };
+  const btn = $("btnConfirmYes");
+  if (btn) {
+    const prev = btn.onclick;
+    btn.onclick = function () {
+      const self = this, args = arguments, sigue = () => { S.tConfirm = Date.now(); return typeof prev === "function" ? prev.apply(self, args) : undefined; };
+      const cliente = String((($("modalClientId") && $("modalClientId").value) || ($("numeroCliente") && $("numeroCliente").value) || "").trim());
+      if (!cliente) return sigue();
+      if (S.pendiente && S.pendiente.cliente === cliente && Date.now() - S.pendiente.t < 180000) return sigue();   // ya decidido (reentradas del flujo de precios/ofertas)
+      S.pendiente = null;
+      if (S.preelegido && String(S.preelegido.cliente) === cliente) { S.pendiente = { cliente, agregarA: S.preelegido, t: Date.now() }; return sigue(); }
+      const cands = candidatos(cliente);
+      if (!cands.length) { S.pendiente = { cliente, agregarA: null, t: Date.now() }; return sigue(); }
+      preguntar(cands, cliente).then(d => {
+        if (!d) return;                                   // Volver: sigue en el resumen, sin mandar nada
+        S.pendiente = { cliente, agregarA: d.agregarA || null, t: Date.now() };
+        btn.onclick.apply(self, args);
+      });
+    };
+  }
+  const no = $("btnConfirmNo"); if (no) no.addEventListener("click", () => { S.pendiente = null; });
+
+  /* El sello del pedido (lo llama la app con el paquete armado, antes de la cola): acá se vuelve agregado. */
+  const prevSellar = window.qrSellarPedido;
+  window.qrSellarPedido = function (p) {
+    const r = typeof prevSellar === "function" ? prevSellar.apply(this, arguments) : undefined;
+    try {
+      const d = S.pendiente;
+      if (p && d && String(p.numeroCliente) === String(d.cliente)) {
+        if (d.agregarA && d.agregarA.sig && d.agregarA.sig !== p.sig) {
+          const a = d.agregarA, hora = hhmm(a.t);
+          p.agregar_a = { sig: a.sig, hora, t: a.t, n: a.n || 0, fecha: a.fecha || "" };
+          p.sig = fnv(String(p.sig) + "|AGREGADO|" + a.sig);        // misma firma → mismo agregado: la app lo frena como «ya se envió»
+          p.observaciones = "AGREGADO " + hhmm(Date.now()) + (String(p.observaciones || "").trim() ? ": " + String(p.observaciones).trim() : "");
+          S.notaOk = { hora, t: Date.now() };                            // el cartel «¡Pedido confirmado!» lo dice (ver abajo)
+        }
+        S.pendiente = null;
+        if (S.preelegido && String(S.preelegido.cliente) === String(p.numeroCliente)) { S.preelegido = null; pintarBanner(); }
+      }
+      if (p && p.sig) registrar(p);
+    } catch (e) {}
+    return r;
+  };
+
+  /* El cartel de confirmación (la UI v2 lo reescribe al mostrarse; este observador corre después) dice que es un agregado. */
+  seguro(() => {
+    const ov = $("confirmOverlay");
+    new MutationObserver(() => {
+      if (ov.style.display !== "flex" || !S.notaOk || Date.now() - S.notaOk.t > 4000) return;
+      const box = ov.querySelector(".modal-box"); if (!box || box.querySelector(".agv-ok")) return;
+      const p = document.createElement("p"); p.className = "v2-ok-nota agv-ok"; p.style.cssText = "font-weight:800;color:#065f46";
+      p.textContent = "➕ Agregado: se suma al pedido de las " + S.notaOk.hora + ". Depósito lo arma todo junto.";
+      box.appendChild(p); S.notaOk = null;
+    }).observe(ov, { attributes: true, attributeFilter: ["style"] });
+  });
+
+  /* ── El envío: un agregado va a /local/pedido/agregar (los dos envíos de la cola), y la respuesta se le cuenta al vendedor ── */
+  const _f = window.fetch, avisados = new Set();
+  window.fetch = function (input, opts) {
+    try {
+      const url = typeof input === "string" ? input : (input && input.url) || "";
+      const metodo = String((opts && opts.method) || (input && input.method) || "GET").toUpperCase();
+      if (metodo === "POST" && /frosty-term|workers\.dev/.test(url) && opts && typeof opts.body === "string" && opts.body.indexOf('"agregar_a"') >= 0) {
+        let cp = null; try { cp = JSON.parse(opts.body); } catch (e) {}
+        if (cp && cp.agregar_a && cp.agregar_a.sig && cp.sig) {
+          return _f.call(window, "/local/pedido/agregar", Object.assign({}, opts, { method: "POST" }))
+            .then(r => { r.clone().json().then(j => informar(cp, j, r.status)).catch(() => {}); return r; });
+        }
+      }
+    } catch (e) {}
+    return _f.apply(this, arguments);
+  };
+  function informar(cp, j, status) {
+    if (!j || status !== 200 || j.status !== "ok" || avisados.has(cp.sig)) return;   // precio/cartera los maneja la app; original_pendiente reintenta solo
+    avisados.add(cp.sig);
+    anotarResultado(cp.sig, { modo: j.modo, situacion: j.situacion || null, codigo_corto: j.codigo_corto || null, original: j.original || null, t: Date.now() });
+    const nom = nombreCli(cp.numeroCliente), hora = cp.agregar_a.hora ? " de las " + cp.agregar_a.hora : "", cod = j.codigo_corto ? " (N° " + j.codigo_corto + ")" : "";
+    if (j.modo === "pedido_nuevo") {
+      const org = j.original || {};
+      return aviso("El agregado salió como pedido aparte", "El pedido" + esc(hora) + " de <b>" + esc(nom) + "</b> " + esc(org.texto || "ya no se podía ampliar") + ". Lo que agregaste <b>entró como un pedido nuevo</b>" + esc(cod) + ", con la nota «AGREGADO AL PEDIDO…» para Depósito y Facturación.");
+    }
+    const s = j.situacion;
+    if (s === "armando") return aviso("Agregado · Depósito ya lo estaba armando", "Se sumó al pedido" + esc(hora) + " de <b>" + esc(nom) + "</b>" + esc(cod) + ". " + (j.armado_por ? "<b>" + esc(j.armado_por) + "</b> lo tiene abierto: " : "Depósito lo tiene abierto: ") + "le aparece un aviso grande con lo que agregaste y lo suma sin perder lo que ya armó.");
+    if (s === "queruclor_reabierta") return aviso("Agregado · se reabrió la parte Queruclor", "Se sumó al pedido" + esc(hora) + " de <b>" + esc(nom) + "</b>" + esc(cod) + ". La parte Queruclor ya estaba preparada: <b>se reabrió</b> para que impriman solo las etiquetas nuevas y la cierren otra vez.");
+    if (s === "pedido_reabierto") return aviso("Agregado · el pedido vuelve a Depósito", "El pedido" + esc(hora) + " de <b>" + esc(nom) + "</b>" + esc(cod) + " ya estaba armado, esperando Facturación: <b>volvió a Depósito</b> con lo que agregaste. Lo ya armado se conserva.");
+    toast("Agregado al pedido" + hora + " de " + nom + cod + ". Depósito lo arma todo junto.");
+  }
+
+  /* ── «Enviados»: mandados desde este teléfono, con «➕ Agregar artículos» ── */
+  function empezarAgregado(c) {
+    S.preelegido = Object.assign({}, c);
+    seguro(() => { const inp = $("numeroCliente"); if (inp && inp.value.trim() !== String(c.cliente)) { inp.value = c.cliente; if (typeof selectCliente === "function") selectCliente(String(c.cliente)); } });
+    seguro(() => { if (window.v2IrA) v2IrA("cargar"); else if (typeof switchTab === "function") switchTab("nuevo"); });
+    pintarBanner();
+    toast("Cargá lo que falta para " + nombreCli(c.cliente) + " y mandalo: se suma al pedido de las " + hhmm(c.t) + ".");
+  }
+  function pintarBanner() {
+    const b = $("qrAgBanner"); if (!b) return;
+    const c = S.preelegido;
+    if (!c) { b.hidden = true; b.innerHTML = ""; return; }
+    b.hidden = false;
+    b.innerHTML = '<div class="agv-bt">➕ <b>AGREGADO</b> al pedido de las ' + esc(hhmm(c.t)) + " · " + esc(nombreCli(c.cliente)) + "<br><span style=\"font-weight:600\">Lo que cargues se suma a ese pedido en Depósito.</span></div><button type=\"button\" id=\"qrAgBannerNo\">No, es un pedido nuevo</button>";
+    const x = $("qrAgBannerNo"); if (x) x.onclick = () => { S.preelegido = null; pintarBanner(); toast("Listo: lo que cargues sale como pedido nuevo."); };
+  }
+  seguro(() => $("numeroCliente").addEventListener("change", () => { if (S.preelegido && String($("numeroCliente").value || "").trim() !== String(S.preelegido.cliente)) { S.preelegido = null; pintarBanner(); } }));
+
+  const estadoDe = (x, enCola, sigs) => {
+    if (x.agregado_a) {
+      const r = x.resultado;
+      if (!r) return enCola.has(x.sig) ? ["ambar", "Por enviar"] : sigs[x.sig] ? ["ok", "Enviado"] : ["gris", "—"];
+      if (r.modo === "pedido_nuevo") return ["ambar", "Salió aparte"];
+      return ["ok", r.situacion === "armando" ? "Sumado · Depósito lo armaba" : r.situacion === "queruclor_reabierta" ? "Sumado · Queruclor reabierta" : r.situacion === "pedido_reabierto" ? "Sumado · volvió a Depósito" : "Sumado"];
+    }
+    return enCola.has(x.sig) ? ["ambar", "Por enviar"] : sigs[x.sig] ? ["ok", "✓ Enviado"] : ["gris", "—"];
+  };
+  function pintarRecientes() {
+    const lista = $("v2HistLista"); if (!lista) return;
+    let box = $("qrAgRecientes");
+    if (!box) { box = document.createElement("div"); box.id = "qrAgRecientes"; lista.parentNode.insertBefore(box, lista); box.addEventListener("click", ev => { const b = ev.target.closest("button[data-ag-sig]"); if (!b) return; const c = candidatos(b.dataset.agCliente).find(x => x.sig === b.dataset.agSig); if (c) empezarAgregado(c); else toast("Ese pedido ya no se puede ampliar desde acá.", "error"); }); }
+    const yo = yoNombre(), ahora = Date.now(), enCola = new Set(leerJ("pedidosPendientes", "[]").map(x => x.sig)), sigs = leerJ("signaturesEnviadas", "{}");
+    const todos = reg().filter(x => ahora - (x.t || 0) < VENTANA_MS && (!yo || String(x.vendedor || "").toUpperCase() === yo) && (enCola.has(x.sig) || !!sigs[x.sig]));
+    const padres = todos.filter(x => !x.agregado_a).sort((a, b) => (b.t || 0) - (a.t || 0));
+    let html = "";
+    if (padres.length) {
+      html += '<div class="v2-hsec"><b>Mandados desde este teléfono</b><small>últimas 6 h · podés agregarles artículos</small></div>';
+      padres.forEach(x => {
+        const e = estadoDe(x, enCola, sigs), puede = !x.cerrado;
+        html += '<div class="v2-hcard"><div class="t"><b>' + esc(nombreCli(x.cliente)) + "</b><small>" + esc(hhmm(x.t)) + " · " + x.n + " artículo" + (x.n === 1 ? "" : "s") + " · entrega " + esc(fechaLinda(x.fecha)) + '</small><span class="v2-hest ' + e[0] + '">' + esc(e[1]) + "</span></div>" +
+          (puede ? '<button type="button" class="agv-agregar" data-ag-sig="' + esc(x.sig) + '" data-ag-cliente="' + esc(x.cliente) + '">➕ Agregar artículos</button>' : "") + "</div>";
+        todos.filter(h => h.agregado_a === x.sig).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach(h => {
+          const eh = estadoDe(h, enCola, sigs);
+          html += '<div class="v2-hcard agv-hijo"><div class="t"><b>➕ Agregado · ' + esc(hhmm(h.t)) + "</b><small>" + h.n + " artículo" + (h.n === 1 ? "" : "s") + ": " + esc(String(h.productos || "").split("\n").filter(l => l.trim()).map(l => l.replace(/\s*#\d+.*$/, "").slice(0, 40)).join(" · ")) + '</small><span class="v2-hest ' + eh[0] + '">' + esc(eh[1]) + "</span></div></div>";
+        });
+      });
+    }
+    if (box._html !== html) { box.innerHTML = html; box._html = html; }
+  }
+  seguro(() => new MutationObserver(() => { if (document.body.dataset.v2 === "historial") pintarRecientes(); }).observe(document.body, { attributes: true, attributeFilter: ["data-v2"] }));
+  setInterval(() => { if (document.body.dataset.v2 === "historial") pintarRecientes(); }, 5000);
+  if (document.body.dataset.v2 === "historial") pintarRecientes();
+
+  /* ── Poda: firmas enviadas de más de 30 días (nunca se limpiaban) ── */
+  seguro(() => { const m = JSON.parse(localStorage.getItem("signaturesEnviadas") || "{}"), lim = Date.now() - 30 * 86400e3; let c = 0; for (const k in m) if (Number(m[k]) > 0 && Number(m[k]) < lim) { delete m[k]; c++; } if (c) localStorage.setItem("signaturesEnviadas", JSON.stringify(m)); });
+
+  window.QrAgregados = { candidatos, registrar, recientes: reg, empezar: empezarAgregado, estado: () => ({ pendiente: S.pendiente, preelegido: S.preelegido }), version: "2026-12-13" };
 })();
 </script>
 </body>
