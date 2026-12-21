@@ -2868,7 +2868,9 @@ main { max-width: 540px; }
         if (!id) return;
         result[id] = {
           name: `${r[1].trim()} ${r[2].trim()}`.trim(),
-          desc: `${r[3].trim()}, ${r[4].trim()}`.trim()
+          desc: `${r[3].trim()}, ${r[4].trim()}`.trim(),
+          /* 21/12/2026: sin el vendedor, el filtro de cartera escondía a todos los clientes (caso 10376 de Martín). */
+          vendedor: String(r[7] || "").trim()
         };
       }
     });
@@ -2882,7 +2884,8 @@ main { max-width: 540px; }
 
   async function loadCliFromSupabase() {
     const res = await fetch(`${SB_URL}/rest/v1/clientes?activo=eq.true&select=id,nombre,apellido,domicilio,localidad,dia_entrega_frecuente,vendedor,descuento,es_inactivo,reactivacion_pendiente&order=id.asc&limit=3000`, {
-      headers: { "apikey": SB_ANON, "Authorization": `Bearer ${SB_ANON}` }
+      headers: { "apikey": SB_ANON, "Authorization": `Bearer ${SB_ANON}` },
+      signal: (typeof AbortSignal !== "undefined" && AbortSignal.timeout) ? AbortSignal.timeout(20000) : undefined
     });
     if (!res.ok) throw new Error("Supabase clientes " + res.status);
     const rows = await res.json();
@@ -2930,6 +2933,21 @@ main { max-width: 540px; }
     } catch (e) { /* fire-and-forget: si falla, Laura igual lo puede activar a mano */ }
   }
 
+  /* 21/12/2026 — Supabase falló: se vuelve a pedir la lista a los 3 minutos o al volver a la app (lo que pase primero),
+     hasta conseguir la lista completa. Nunca más de un reintento programado a la vez. */
+  let reintentoClientes = null;
+  function programarReintentoClientes() {
+    if (reintentoClientes) return;
+    const ir = () => { clearTimeout(reintentoClientes); reintentoClientes = null; document.removeEventListener("visibilitychange", alVolver); if (!isCacheFresh()) loadCli(); };
+    const alVolver = () => { if (!document.hidden) ir(); };
+    reintentoClientes = setTimeout(ir, 3 * 60 * 1000);
+    document.addEventListener("visibilitychange", alVolver);
+  }
+  window.clientesReintentoPendiente = () => !!reintentoClientes;
+  /* La lista que vino de la planilla no cuenta como fresca: la próxima carga vuelve a pedirla a Supabase. */
+  function marcarCacheVencida() {
+    try { const raw = JSON.parse(localStorage.getItem(CLIENTS_CACHE_KEY)); if (raw) { raw.ts = 0; localStorage.setItem(CLIENTS_CACHE_KEY, JSON.stringify(raw)); } } catch (e) {}
+  }
   async function loadCli() {
     // 1. Respuesta instantánea desde caché
     const cached = getCachedClients();
@@ -2944,20 +2962,24 @@ main { max-width: 540px; }
 
     // 2. Refrescar en background si la caché venció
     if (!isCacheFresh()) {
-      let newData = null;
+      let newData = null, desdePlanilla = false;
       try {
         newData = await loadCliFromSupabase();   // Supabase: primario
       } catch(e) {
+        /* 21/12/2026 — Supabase no respondió. Con una lista guardada (trae vendedor y descuento) se sigue con esa y se
+           reintenta en un rato; la planilla de Google (sin descuentos) es solo para un teléfono que no tiene nada. */
+        if (cached) { programarReintentoClientes(); return; }
         // Fallback: Google Sheets CSV
         try {
           const url = `https://docs.google.com/spreadsheets/d/${SHEET_KEY}/export?format=csv&gid=2117683454&t=${Date.now()}`;
           const r = await fetch(url);
-          if (r.ok) { const txt = await r.text(); newData = parseClientRows(parseCSV(txt)); }
+          if (r.ok) { const txt = await r.text(); newData = parseClientRows(parseCSV(txt)); desdePlanilla = true; }
         } catch(e2) {}
       }
       if (newData && Object.keys(newData).length > 0) {
         clientNames = newData;
         saveCachedClients(newData);
+        if (desdePlanilla) { marcarCacheVencida(); programarReintentoClientes(); }
         updateClientBadge();
         const cur = $("infoCliente").querySelector(".info-loading");
         if (cur) $("infoCliente").innerHTML = "";
