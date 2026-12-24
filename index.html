@@ -11895,6 +11895,90 @@ window.QR.surtidasIncompletas = function () {
   return (E.carrito || []).filter(function (i) { return i.modo === 'surtida' && i.incompleta; });
 };
 
+/* 24/12/2026 · caja entera: una surtida en la que CADA caja es la caja completa de un solo producto no es surtida: son cajas cerradas.
+   Devuelve [{ean, nombre, cajas}] si TODAS sus cajas son así; si alguna va mezclada (o está incompleta), null y no se toca. */
+function qsCajasEnteras(it) {
+  if (!it || it.modo !== 'surtida' || it.incompleta || !it.aromas || !it.aromas.length) return null;
+  var uc = Number(it.uc) || 0, n = Number(it.cantidad) || 0;
+  if (!uc || !n) return null;
+  if (!(it.cajasComp && it.cajasComp.length)) {
+    /* Surtida guardada sin el detalle caja por caja: solo es segura si lleva UN producto y cierra justo en cajas. */
+    if (it.aromas.length !== 1) return null;
+    var u = Number(it.aromas[0].unidades) || 0;
+    if (u !== n * uc) return null;
+    return [{ ean: it.aromas[0].ean, nombre: it.aromas[0].nombre, cajas: n }];
+  }
+  if (it.cajasComp.length !== n) return null;
+  var por = {}, orden = [];
+  for (var i = 0; i < it.cajasComp.length; i++) {
+    var c = (it.cajasComp[i] || []).filter(function (x) { return (Number(x.unidades) || 0) > 0; });
+    if (c.length !== 1 || Number(c[0].unidades) !== uc || !c[0].ean) return null;
+    if (!por[c[0].ean]) { por[c[0].ean] = { ean: c[0].ean, nombre: c[0].nombre, cajas: 0 }; orden.push(c[0].ean); }
+    por[c[0].ean].cajas++;
+  }
+  return orden.map(function (e) { return por[e]; });
+}
+/* Convierte esas surtidas del carrito en cajas cerradas (el mismo artículo que arma la pestaña «Cajas»). Devuelve las familias cambiadas. */
+function qsCarritoCajasEnteras() {
+  var hechas = [];
+  if (typeof E === 'undefined' || !E || !E.carrito) return hechas;
+  E.carrito = E.carrito.map(function (it) {
+    var cerradas = qsCajasEnteras(it);
+    if (!cerradas) return it;
+    var p = (typeof CATALOGO !== 'undefined' && CATALOGO.find(function (x) { return x.familiaKey === it.familiaKey; })) || it;
+    /* El orden y los nombres, los de la familia en el catálogo (igual que al confirmar la pestaña «Cajas»). */
+    var aromas = (p.variantes || []).map(function (v) {
+      var c = cerradas.filter(function (x) { return String(x.ean) === String(v.ean); })[0];
+      return c ? { ean: v.ean, nombre: v.nombre, cajas: c.cajas } : null;
+    }).filter(Boolean);
+    if (aromas.length !== cerradas.length) aromas = cerradas;
+    hechas.push(it.familiaKey);
+    return { tipo: 'familia', modo: 'aromas', familiaKey: it.familiaKey,
+      nombre: p.nombre || it.nombre, marca: p.marca || it.marca, uc: p.uc || it.uc,
+      precioUnit: p.precioUnit != null ? p.precioUnit : it.precioUnit, listas: p.listas || it.listas || null,
+      precioBulto: p.precioBulto != null ? p.precioBulto : it.precioBulto,
+      aromas: aromas, cantidad: aromas.reduce(function (a, v) { return a + v.cajas; }, 0) };
+  });
+  return hechas;
+}
+window.QR.cajasEnteras = qsCajasEnteras;
+
+/* 1 · al confirmar la hoja en «Caja surtida». */
+var _qsConfEntera = confirmarAromas;
+confirmarAromas = function () {
+  var eraSurtida = arModo === 'surtida', fk = arProd && arProd.familiaKey;
+  var r = _qsConfEntera.apply(this, arguments);
+  if (!eraSurtida || !fk) return r;
+  var hechas = qsCarritoCajasEnteras();          // el enganche de updCartUI ya la convirtió: acá suele venir vacío
+  var it = (E.carrito || []).filter(function (i) { return i.familiaKey === fk; })[0];
+  if (hechas.length) updCartUI();
+  if (it && it.modo === 'aromas') {
+    if (typeof pintarBotonFamilia === 'function') pintarBotonFamilia(fk);
+    if (typeof showToast === 'function')
+      showToast(it.cantidad === 1 ? 'Es la caja completa de un solo producto: quedó como 1 caja cerrada.'
+        : 'Son cajas completas de un solo producto: quedaron como ' + it.cantidad + ' cajas cerradas.', 'info');
+  }
+  return r;
+};
+window.QR.confirmarAromas = confirmarAromas;
+
+/* 2 · en toda mutación del carrito (incluye el carrito guardado, al abrir la app). */
+var _qsUpdEntera = updCartUI;
+updCartUI = function () {
+  var hechas = [];
+  try { hechas = qsCarritoCajasEnteras(); } catch (e) { console.warn('[caja entera]', e); }
+  var r = _qsUpdEntera.apply(this, arguments);
+  if (hechas.length && typeof pintarBotonFamilia === 'function') hechas.forEach(function (fk) { try { pintarBotonFamilia(fk); } catch (e) {} });
+  return r;
+};
+
+/* 3 · red de seguridad: justo antes de armar los renglones que se mandan. */
+var _qsLineasEntera = window.QR.lineasPedido;
+window.QR.lineasPedido = function () {
+  try { if (qsCarritoCajasEnteras().length && typeof persistir === 'function') persistir(); } catch (e) { console.warn('[caja entera]', e); }
+  return _qsLineasEntera.apply(this, arguments);
+};
+
 (function () {
   var css = document.createElement('style');
   css.textContent =
