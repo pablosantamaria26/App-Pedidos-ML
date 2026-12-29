@@ -3262,11 +3262,11 @@ main { max-width: 540px; }
     try {
       const [resPed, resHist] = await Promise.all([
         // pedidos nuevos — los que llegan diariamente via el Worker
-        fetch(`${SB_URL}/rest/v1/pedidos?select=cliente_id,vendedor,productos_raw,fecha_entrega&order=fecha_entrega.desc&limit=5000`, {
+        fetch(`${SB_URL}/rest/v1/pedidos?select=cliente_id,vendedor,productos_raw,fecha_entrega,sig&order=fecha_entrega.desc&limit=5000`, {
           headers: { "apikey": SB_ANON, "Authorization": `Bearer ${SB_ANON}` }
         }),
         // historial viejo — cargado una sola vez con syncHistorialASupabase() en GAS
-        fetch(`${SB_URL}/rest/v1/pedidos_historial?select=cliente_id,vendedor,productos,fecha_entrega&order=fecha_entrega.desc&limit=5000`, {
+        fetch(`${SB_URL}/rest/v1/pedidos_historial?select=cliente_id,vendedor,productos,fecha_entrega,sig,observaciones,timestamp_pedido&order=fecha_entrega.desc&limit=5000`, {
           headers: { "apikey": SB_ANON, "Authorization": `Bearer ${SB_ANON}` }
         })
       ]);
@@ -3286,6 +3286,21 @@ main { max-width: 540px; }
         productos:  r.productos   || "",
         fecha:     r.fecha_entrega || ""
       }));
+
+      /* 29/12/2026 · no llegó al depósito: un pedido reciente que está en la planilla pero no en `pedidos` (ni por firma ni por
+         cliente + fecha de entrega) no llegó a Depósito. Solo si la consulta de `pedidos` respondió con datos. */
+      try {
+        if (resPed.ok && pedRows.length) {
+          const _sigs = new Set(pedRows.map(r => r.sig).filter(Boolean));
+          const _cf = new Set(pedRows.map(r => (r.cliente_id || "").trim() + "|" + (r.fecha_entrega || "")));
+          const _desde = new Date(Date.now() - 3 * 86400e3 - 3 * 3600e3).toISOString().slice(0, 10);
+          histRows.forEach((r, i) => {
+            const fe = r.fecha_entrega || "";
+            if (r.sig && fe >= _desde && !_sigs.has(r.sig) && !_cf.has((r.cliente_id || "").trim() + "|" + fe))
+              Object.assign(fromHist[i], { sinDeposito: true, sig: r.sig, obs: r.observaciones || "", ts: r.timestamp_pedido || "" });
+          });
+        }
+      } catch (e) { console.warn("[no llegó]", e); }
 
       // Merge: pedidos nuevos primero (más recientes), luego historial viejo
       const merged = [...fromPed, ...fromHist].filter(x => x.cliente && x.productos);
@@ -14693,6 +14708,33 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
   const fechaLinda = f => { try { return new Date(f + "T12:00:00").toLocaleDateString("es-AR", { weekday: "short", day: "2-digit", month: "2-digit" }); } catch (e) { return f; } };
   const nombreCli = id => { let n = ""; seguro(() => { n = (clientNames[id] || {}).name || ""; }); return n || "Cliente N° " + id; };
   let _histItems = [];
+  /* 29/12/2026 · no llegó al depósito */
+  const _leerJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || d); } catch (e) { return JSON.parse(d); } };
+  function estadoDeposito(x) {
+    if (!x || !x.sinDeposito) return ["ok", "✓ Enviado", false];
+    if (_leerJ("pedidosPendientes", "[]").some(p => p.sig === x.sig)) return ["ambar", "Reenviando…", false];
+    const re = _leerJ("qr_reenviados_v1", "{}")[x.sig], env = _leerJ("signaturesEnviadas", "{}")[x.sig];
+    if (re && env && Number(env) >= Number(re)) return ["ok", "✓ Enviado", false];
+    return ["ambar", "⚠ No llegó al depósito", true];
+  }
+  function reenviarDeposito(x) {
+    if (!x || !x.sinDeposito || !x.sig) return;
+    const n = String(x.productos || "").split("\n").filter(l => l.trim()).length;
+    if (!confirm("Este pedido entró a la planilla pero NO llegó a Depósito.\n\n" + nombreCli(x.cliente) + "\n" + n + " artículos · entrega " + fechaLinda(x.fecha) + "\n\n¿Reenviarlo a Depósito ahora?")) return;
+    const cola = getQueue();
+    if (!cola.some(p => p.sig === x.sig)) {
+      const t = Date.parse(x.ts || "") || Date.now();
+      cola.push({ id: "p" + Date.now(), fechaEntrega: x.fecha, numeroCliente: x.cliente, clienteNombre: nombreCli(x.cliente),
+        nombreVendedor: String(x.vendedor || "").toUpperCase(), productos: x.productos, observaciones: x.obs || "", timestamp: t,
+        sig: x.sig, okForm: true, reenvio: true });
+      setQueue(cola);
+    }
+    const re = _leerJ("qr_reenviados_v1", "{}"); re[x.sig] = Date.now();
+    try { localStorage.setItem("qr_reenviados_v1", JSON.stringify(re)); } catch (e) {}
+    seguro(() => $("btnReintentarTodos").click());
+    toast("Reenviando a Depósito…");
+    pintarHistorial(); setTimeout(pintarHistorial, 2500); setTimeout(pintarHistorial, 8000);
+  }
   function pintarHistorial() {
     const box = $("v2HistLista"); if (!box) return;
     const yo = (localStorage.getItem("nombreVendedor") || "").trim();
@@ -14702,6 +14744,7 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
       hist = globalHistorial.filter(x => x.fecha && x.productos && (!yo || vendedorMatch(x.vendedor, yo)))
         .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 40);
     });
+    seguro(() => { hist = hist.filter(x => estadoDeposito(x)[2]).concat(hist.filter(x => !estadoDeposito(x)[2])); });
     _histItems = hist;
     const nArt = t => String(t || "").split("\n").filter(l => l.trim()).length;
     let html = "";
@@ -14718,8 +14761,8 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     html += `<div class="v2-hsec"><b>Enviados</b><small>${yo ? "tus últimos pedidos" : "elegí tu nombre de vendedor para ver los tuyos"}</small></div>`;
     html += hist.length ? hist.map((x, i) => `<div class="v2-hcard ${S.histAbierto === i ? "abierta" : ""}" data-ver-i="${i}"><div class="t"><b>${esc(nombreCli(x.cliente))}</b>
         <small>Entrega ${esc(fechaLinda(x.fecha))} · ${nArt(x.productos)} artículos</small>
-        <span class="v2-hest ok">✓ Enviado</span></div>
-        <button type="button" class="v2-hrep" data-rep-i="${i}">↻ Repetir</button>
+        <span class="v2-hest ${estadoDeposito(x)[0]}">${estadoDeposito(x)[1]}</span></div>
+        ${estadoDeposito(x)[2] ? `<button type="button" class="v2-hrep" data-reenv-i="${i}" style="background:#b45309">⤴ Reenviar al depósito</button>` : `<button type="button" class="v2-hrep" data-rep-i="${i}">↻ Repetir</button>`}
         ${S.histAbierto === i ? '<ul class="v2-hdet">' + String(x.productos).split("\n").filter(l => l.trim()).map(l => "<li>" + esc(l.replace(/\s*#\d+\s*$/, "")) + "</li>").join("") + "</ul>" : '<span class="v2-hver">Ver qué llevó ▾</span>'}</div>`).join("")
       : `<div class="v2-vacio-res">Todavía no hay pedidos tuyos para mostrar${navigator.onLine ? "" : " (sin señal)"}.</div>`;
     if (box._html !== html) { box.innerHTML = html; box._html = html; }
@@ -15096,6 +15139,8 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
     };
     $("v2HistLista").addEventListener("click", e => {
       if (e.target.closest("[data-reintentar]")) { seguro(() => $("btnReintentarTodos").click()); toast("Reintentando…"); setTimeout(pintarHistorial, 1500); return; }
+      const rv = e.target.closest("[data-reenv-i]");
+      if (rv) { reenviarDeposito(_histItems[+rv.dataset.reenvI]); return; }
       const b = e.target.closest("[data-rep-i]");
       if (!b) {
         const card = e.target.closest("[data-ver-i]"); if (!card) return;
