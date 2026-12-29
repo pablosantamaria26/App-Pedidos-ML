@@ -607,7 +607,7 @@
     "nombre": "Make fibra esponja lisa",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 371.67,
+    "mayorista": 347.7,
     "uc": 240,
     "foto": "catalogo-fotos/make_7798092964043.jpg",
     "venta": {
@@ -641,7 +641,7 @@
     "nombre": "Make fibra esponja reticulada",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 353.99,
+    "mayorista": 331.15,
     "uc": 12,
     "foto": "catalogo-fotos/make_7798092964036.jpg",
     "venta": {
@@ -675,7 +675,7 @@
     "nombre": "Make fibra esponja plateada",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 878.48,
+    "mayorista": 821.79,
     "uc": 120,
     "foto": "catalogo-fotos/make_7798092962292.jpg",
     "venta": {
@@ -743,7 +743,7 @@
     "nombre": "Make fibra esponja rosada",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 513.5,
+    "mayorista": 480.37,
     "uc": 120,
     "foto": "catalogo-fotos/make_7798092962285.jpg",
     "venta": {
@@ -1117,7 +1117,7 @@
     "nombre": "Make esponja acero 15 gr",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 322.4,
+    "mayorista": 309.01,
     "uc": 12,
     "foto": "catalogo-fotos/make_7798092964012.jpg",
     "venta": {
@@ -1151,7 +1151,7 @@
     "nombre": "Make esponja acero 30 gr",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 538.49,
+    "mayorista": 518.22,
     "uc": 120,
     "foto": "catalogo-fotos/make_7798092967679.jpg",
     "venta": {
@@ -1185,7 +1185,7 @@
     "nombre": "Make esponja acero 50 gr",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 861.97,
+    "mayorista": 829.6,
     "uc": 120,
     "foto": "catalogo-fotos/make_7798092962261.jpg",
     "venta": {
@@ -1633,7 +1633,7 @@
     "nombre": "Make guante classic P",
     "marca": "Make",
     "categoria": "Guantes",
-    "mayorista": 1736.28,
+    "mayorista": 1917.3,
     "uc": null,
     "foto": "catalogo-fotos/make_7798024079487.jpg",
     "venta": {
@@ -1651,6 +1651,78 @@
       ]
     },
     "codigo_proveedor": "907948"
+  },
+  {
+    "codigo": "7798024079494",
+    "nombre": "Make guante classic M",
+    "marca": "Make",
+    "categoria": "Guantes",
+    "mayorista": 1917.3,
+    "uc": null,
+    "foto": "catalogo-fotos/make_7798024079487.jpg",
+    "venta": {
+      "pres": [
+        {
+          "id": "un",
+          "label": "Unidad",
+          "factor": 1,
+          "sug": [
+            1,
+            6,
+            12
+          ]
+        }
+      ]
+    },
+    "codigo_proveedor": "907949"
+  },
+  {
+    "codigo": "7798024079500",
+    "nombre": "Make guante classic G",
+    "marca": "Make",
+    "categoria": "Guantes",
+    "mayorista": 1917.3,
+    "uc": null,
+    "foto": "catalogo-fotos/make_7798024079487.jpg",
+    "venta": {
+      "pres": [
+        {
+          "id": "un",
+          "label": "Unidad",
+          "factor": 1,
+          "sug": [
+            1,
+            6,
+            12
+          ]
+        }
+      ]
+    },
+    "codigo_proveedor": "907950"
+  },
+  {
+    "codigo": "7798092962308",
+    "nombre": "Make guante classic XG",
+    "marca": "Make",
+    "categoria": "Guantes",
+    "mayorista": 1917.3,
+    "uc": null,
+    "foto": "catalogo-fotos/make_7798024079487.jpg",
+    "venta": {
+      "pres": [
+        {
+          "id": "un",
+          "label": "Unidad",
+          "factor": 1,
+          "sug": [
+            1,
+            6,
+            12
+          ]
+        }
+      ]
+    },
+    "codigo_proveedor": "907951"
   },
   {
     "codigo": "7798092969789",
@@ -4763,7 +4835,7 @@
     "nombre": "Make rollo aluminio",
     "marca": "Make",
     "categoria": "Otros",
-    "mayorista": 1411.6,
+    "mayorista": 1320.53,
     "uc": 30,
     "foto": "catalogo-fotos/make_7798092961950.jpg",
     "venta": {
@@ -7203,7 +7275,7 @@
     "nombre": "Make fibra esponja c/salvauñas",
     "marca": "Make",
     "categoria": "Esponjas y estropajos",
-    "mayorista": 504.23,
+    "mayorista": 471.7,
     "uc": 240,
     "foto": "catalogo-fotos/make_7798092961035.jpg",
     "venta": {
