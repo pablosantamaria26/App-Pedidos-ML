@@ -12013,6 +12013,432 @@ window.QR.lineasPedido = function () {
   document.head.appendChild(css);
 })();
 
+/* ═══════════════════════════════════════════════════════════════════
+   QUERUCLOR — UNA TARJETA POR ARTÍCULO + CATÁLOGO ORDENADO (30/12/2026)
+
+   Se inserta ADENTRO del módulo de Queruclor de la app de vendedores,
+   después de qr-tarjetas.js y de la caja surtida: ve E, CATALOGO, CATS,
+   getOferta, getFamItemCarrito, gStock, textoStock, abrirAromas…
+
+   Lo que pidió Pablo (caso 10464: se cargó Bosque 1800 por Bebé 900):
+   · Cada artículo tiene SU tarjeta, también los aromas (Bosque, Bebé…)
+     y los limpiadores (Antigrasa, Vidrios): foto propia, nombre entero
+     y su «− 2 cajas +». Ya no hay que entrar a «Elegir aromas».
+   · El catálogo se ordena solo: por rubro, cada línea junta, y lo que
+     se queda sin stock baja al final.
+
+   Es SOLO la pantalla. El carrito guarda lo mismo que guardaba la hoja de
+   aromas (un renglón por familia, modo 'aromas' o 'surtida'), así que el
+   precio, las ofertas por volumen de la línea, el texto del pedido,
+   Depósito, Facturación, etiquetas y stock no cambian en nada.
+   La caja surtida (Antigrasa + Vidrios en la misma caja) queda en una
+   tarjeta propia, que abre el armado caja por caja de siempre.
+   ═══════════════════════════════════════════════════════════════════ */
+
+var qvEsVar = function (p) { return !!p && p.tipo === "variante"; };
+var qvEsSur = function (p) { return !!p && p.tipo === "surtida"; };
+var qvFam = function (fk) { return CATALOGO.find(function (x) { return x.tipo === "familia" && x.familiaKey === fk; }) || null; };
+var qvSurtible = function (f) {
+  return !!(window.Formatos && Formatos.admiteSurtida && Formatos.admiteSurtida(f.familiaKey)) && (f.variantes || []).length > 1;
+};
+function qvVar(f, v) {
+  return { tipo: "variante", fam: f, familiaKey: f.familiaKey, ean: v.ean, vnombre: v.nombre, nombre: f.nombre + " " + v.nombre,
+    marca: f.marca, cat: f.cat, uc: f.uc, precioUnit: f.precioUnit, precioBulto: f.precioBulto, listas: f.listas || null };
+}
+function qvSur(f) {
+  return { tipo: "surtida", fam: f, familiaKey: f.familiaKey, nombre: "Caja surtida " + f.nombre,
+    marca: f.marca, cat: f.cat, uc: f.uc, precioUnit: f.precioUnit, precioBulto: f.precioBulto, listas: f.listas || null };
+}
+/* El catálogo como lo ve el vendedor: una tarjeta por artículo. */
+function qvLista() {
+  var out = [];
+  CATALOGO.forEach(function (p) {
+    if (p.tipo !== "familia") { out.push(p); return; }
+    (p.variantes || []).forEach(function (v) { out.push(qvVar(p, v)); });
+    if (qvSurtible(p)) out.push(qvSur(p));
+  });
+  return out;
+}
+
+/* ── Qué hay en el carrito de cada artículo de una familia ───────── */
+/* Las cajas de una surtida, una por una. Una surtida vieja de 1 caja sin detalle se lee de sus unidades; si no se sabe, null. */
+function qvComps(it) {
+  if (!it || it.modo !== "surtida") return [];
+  if (it.cajasComp && it.cajasComp.length) return it.cajasComp.map(function (c) { return (c || []).filter(function (x) { return (Number(x.unidades) || 0) > 0; }); });
+  if (Number(it.cantidad) === 1) return [(it.aromas || []).map(function (a) { return { ean: a.ean, nombre: a.nombre, unidades: a.unidades }; })];
+  return null;
+}
+var qvEntera = function (c, uc) { return c.length === 1 && Number(c[0].unidades) === Number(uc) ? String(c[0].ean) : null; };
+/* Cajas cerradas de ESTE artículo. */
+function qvCajasDe(fk, ean) {
+  var it = getFamItemCarrito(fk);
+  if (!it) return 0;
+  if (it.modo === "aromas") {
+    var a = (it.aromas || []).filter(function (x) { return String(x.ean) === String(ean); })[0];
+    return a ? (Number(a.cajas) || 0) : 0;
+  }
+  var cs = qvComps(it);
+  if (!cs) return 0;
+  return cs.filter(function (c) { return qvEntera(c, it.uc) === String(ean); }).length;
+}
+/* Las cajas mezcladas (o a medio armar) de la familia. */
+function qvMixtas(fk) {
+  var it = getFamItemCarrito(fk);
+  if (!it || it.modo !== "surtida") return [];
+  var cs = qvComps(it);
+  if (!cs) return null;
+  return cs.filter(function (c) { return c.length && !qvEntera(c, it.uc); });
+}
+var qvTotalFam = function (fk) { var it = getFamItemCarrito(fk); return it ? (Number(it.cantidad) || 0) : 0; };
+
+/* Guarda la familia en el carrito con la MISMA forma que la hoja de aromas: sin mezcla → 'aromas'; con alguna caja mezclada → 'surtida'. */
+function qvGuardar(f, cerradas, mixtas) {
+  var fk = f.familiaKey, uc = Number(f.uc) || 0;
+  var es = function (i) { return i.familiaKey === fk && (i.modo === "aromas" || i.modo === "surtida"); };
+  var pos = -1;
+  (E.carrito || []).forEach(function (i, k) { if (pos < 0 && es(i)) pos = k; });
+  E.carrito = (E.carrito || []).filter(function (i) { return !es(i); });
+  var conCajas = (f.variantes || []).filter(function (v) { return (cerradas[v.ean] || 0) > 0; });
+  var nuevo = null;
+  var base = { tipo: "familia", modo: "", familiaKey: fk, nombre: f.nombre, marca: f.marca, uc: f.uc, precioUnit: f.precioUnit, listas: f.listas || null, precioBulto: f.precioBulto };
+  if (!mixtas.length) {
+    if (conCajas.length) {
+      nuevo = base; nuevo.modo = "aromas";
+      nuevo.aromas = conCajas.map(function (v) { return { ean: v.ean, nombre: v.nombre, cajas: cerradas[v.ean] }; });
+      nuevo.cantidad = nuevo.aromas.reduce(function (a, x) { return a + x.cajas; }, 0);
+    }
+  } else {
+    var comps = [];
+    conCajas.forEach(function (v) { for (var k = 0; k < cerradas[v.ean]; k++) comps.push([{ ean: v.ean, nombre: v.nombre, unidades: uc }]); });
+    mixtas.forEach(function (c) { comps.push(c.map(function (x) { return { ean: x.ean, nombre: x.nombre, unidades: Number(x.unidades) || 0 }; })); });
+    var tot = {};
+    comps.forEach(function (c) { c.forEach(function (x) { tot[x.ean] = (tot[x.ean] || 0) + x.unidades; }); });
+    var faltan = comps.reduce(function (a, c) { return a + Math.max(0, uc - c.reduce(function (s, x) { return s + x.unidades; }, 0)); }, 0);
+    nuevo = base; nuevo.modo = "surtida";
+    nuevo.aromas = (f.variantes || []).filter(function (v) { return tot[v.ean] > 0; }).map(function (v) { return { ean: v.ean, nombre: v.nombre, unidades: tot[v.ean] }; });
+    nuevo.cantidad = comps.length; nuevo.cajasComp = comps; nuevo.incompleta = faltan > 0; nuevo.faltan = faltan;
+  }
+  if (nuevo) { if (pos < 0 || pos > E.carrito.length) E.carrito.push(nuevo); else E.carrito.splice(pos, 0, nuevo); }
+  if (typeof persistir === "function") persistir();
+  updCartUI();
+}
+
+/* «+» y «−» de la tarjeta de un aroma / variante: cajas cerradas de ese artículo. */
+window.QR.qvChg = function (fk, ean, d) {
+  var f = qvFam(fk);
+  if (!f) return;
+  var mixtas = qvMixtas(fk);
+  if (mixtas === null) {      // surtida vieja de varias cajas sin el detalle: no se adivina qué lleva cada una
+    if (window.showToast) showToast("Este pedido tiene una caja surtida cargada de antes: editala desde la tarjeta «Caja surtida».", "info");
+    return;
+  }
+  var n = qvCajasDe(fk, ean) + d;
+  if (n < 0) return;
+  if (d > 0 && typeof gStock === "function") {
+    var st = gStock(ean);
+    if (n > st) {
+      if (window.showToast) showToast(st ? "No hay más stock: quedan " + st + " caja" + (st === 1 ? "" : "s") : "Este artículo no tiene stock", "error");
+      return;
+    }
+  }
+  var cerradas = {};
+  (f.variantes || []).forEach(function (v) { cerradas[v.ean] = qvCajasDe(fk, v.ean); });
+  cerradas[ean] = n;
+  qvGuardar(f, cerradas, mixtas);
+};
+
+/* La tarjeta «Caja surtida»: abre el armado caja por caja. Las cajas cerradas que ya estén cargadas entran como cajas completas, así no se pierden. */
+var _qvAbrir = abrirAromas;
+abrirAromas = function (fk) {
+  var t = document.getElementById("artab-cajas"); if (t) t.style.display = "";
+  return _qvAbrir.apply(this, arguments);
+};
+window.QR.abrirAromas = abrirAromas;
+window.QR.qvSurtida = function (fk) {
+  var f = qvFam(fk);
+  if (!f) return;
+  var abierto = !!qcDetId; qcCerrarDetalle();
+  setTimeout(function () {
+    var it = getFamItemCarrito(fk);
+    abrirAromas(fk);
+    if (arModo !== "surtida") {
+      arModo = "surtida"; qsAviso = "";
+      arCajas = [];
+      if (it && it.modo === "aromas") (it.aromas || []).forEach(function (a) {
+        for (var k = 0; k < (Number(a.cajas) || 0); k++) { var c = qsVacia(); c[a.ean] = qsUC(); arCajas.push(c); }
+      });
+      arCajas.push(qsVacia()); arCajaI = arCajas.length - 1;
+      document.getElementById("artab-surtida").classList.add("active");
+      document.getElementById("ar-prog").classList.add("vis");
+    } else if (qsSuma(arCajas[arCajaI]) >= qsUC()) {
+      arCajas.push(qsVacia()); arCajaI = arCajas.length - 1;      // viene a armar otra: se le abre una caja vacía
+    }
+    var t = document.getElementById("artab-cajas");
+    if (t) { t.classList.remove("active"); t.style.display = "none"; }   // acá solo se arma la surtida: las cerradas van por su tarjeta
+    document.getElementById("ar-titulo").textContent = "Caja surtida · " + f.nombre;
+    renderAromaSheet();
+  }, abierto ? 60 : 0);
+};
+
+/* ── Las piezas de la tarjeta, para un artículo de familia ───────── */
+var _qvKey = qcKey;
+qcKey = function (p) { return qvEsVar(p) ? "v:" + p.ean : qvEsSur(p) ? "s:" + p.familiaKey : _qvKey(p); };
+var _qvProd = qcProd;
+qcProd = function (id) {
+  id = String(id == null ? "" : id);
+  if (id.indexOf("v:") === 0) {
+    var e = id.slice(2), r = null;
+    CATALOGO.forEach(function (f) { if (r || f.tipo !== "familia") return; var v = (f.variantes || []).filter(function (x) { return String(x.ean) === e; })[0]; if (v) r = qvVar(f, v); });
+    return r;
+  }
+  if (id.indexOf("s:") === 0) { var f2 = qvFam(id.slice(2)); return f2 && qvSurtible(f2) ? qvSur(f2) : null; }
+  return _qvProd(id);
+};
+var _qvEans = qcEans;
+qcEans = function (p) { return qvEsVar(p) ? [p.ean] : qvEsSur(p) ? _qvEans(p.fam) : _qvEans(p); };
+var _qvSueltas = qcSueltas;
+qcSueltas = function (p) { return qvEsVar(p) || qvEsSur(p) ? 0 : _qvSueltas(p); };
+var _qvVendeSuelto = qcVendeSuelto;
+qcVendeSuelto = function (p) { return qvEsVar(p) || qvEsSur(p) ? false : _qvVendeSuelto(p); };
+var _qvItemDe = qcItemDe;
+qcItemDe = function (p) { return qvEsVar(p) || qvEsSur(p) ? getFamItemCarrito(p.familiaKey) : _qvItemDe(p); };
+var _qvCajas = qcCajas;
+qcCajas = function (p) {
+  if (qvEsVar(p)) return qvCajasDe(p.familiaKey, p.ean);
+  if (qvEsSur(p)) { var m = qvMixtas(p.familiaKey); return m === null ? qvTotalFam(p.familiaKey) : m.length; }
+  return _qvCajas(p);
+};
+var qvOfKey = function (p) { return qvEsVar(p) || qvEsSur(p) ? p.familiaKey : _qvKey(p); };
+/* La oferta es de la LÍNEA: cuenta todas las cajas de la familia, como siempre. El «te faltan N» se dice solo en lo que ya está en el pedido. */
+var _qvOferta = qcOferta;
+qcOferta = function (p) {
+  if (!qvEsVar(p) && !qvEsSur(p)) return _qvOferta(p);
+  var of = getOferta(p.familiaKey);
+  if (!of) return null;
+  var total = qvTotalFam(p.familiaKey), propias = qcCajas(p);
+  var vol = of.tipo === "volumen", min = vol ? (Number(of.minBultos) || 0) : 0;
+  var aplica = !vol || total >= min;
+  return { of: of, vol: vol, min: min, pct: Number(of.pct) || 0, aplica: aplica,
+    falta: vol && propias > 0 && total < min ? min - total : 0,
+    puPromo: p.precioUnit * (1 - (Number(of.pct) || 0) / 100), pbPromo: p.precioBulto * (1 - (Number(of.pct) || 0) / 100) };
+};
+/* Lo que suma al pedido ESTA tarjeta (mismo precio que cobra el carrito: lista del cliente y oferta de la línea). */
+function qvPlata(p) {
+  var it = getFamItemCarrito(p.familiaKey), n = qcCajas(p);
+  if (!it || !n) return 0;
+  var pu = it.modo === "aromas" ? qrPrecioResuelto(it, n).pu : qrPrecioResuelto(it).pu;
+  return n * pu * (Number(it.uc) || 1);
+}
+var _qvImg = qcImg;
+qcImg = function (p) {
+  if (qvEsVar(p)) return window.qrFotoUrl ? qrFotoUrl(p.ean) : p.ean + ".jpg";
+  return _qvImg(qvEsSur(p) ? p.fam : p);
+};
+var _qvStockHTML = qcStockHTML;
+qcStockHTML = function (p) { return _qvStockHTML(qvEsSur(p) ? p.fam : p); };
+var qvSinStock = function (p) { return getStockProd(qvEsSur(p) ? p.fam : p) === 0; };
+
+var _qvAccion = qcAccionHTML;
+qcAccionHTML = function (p, o, grande) {
+  if (qvEsVar(p)) {
+    var n = qcCajas(p), ns = qvSinStock(p), a = "'" + p.familiaKey + "','" + p.ean + "'";
+    var tope = typeof gStock === "function" ? gStock(p.ean) : Infinity;
+    if (n > 0) {
+      return '<div class="qc-step' + (grande ? " grande" : "") + '">' +
+        '<button type="button" class="qc-menos" onclick="QR.qvChg(' + a + ',-1)" aria-label="Una caja menos">−</button>' +
+        '<span class="qc-n"><b>' + n + '</b> caja' + (n === 1 ? "" : "s") + '</span>' +
+        '<button type="button" class="qc-mas" onclick="QR.qvChg(' + a + ',1)" aria-label="Una caja más"' + (n >= tope ? " disabled" : "") + '>+</button></div>' +
+        (n >= tope ? '<div class="qc-tope">Es todo el stock: ' + tope + ' caja' + (tope === 1 ? "" : "s") + '</div>' : "");
+    }
+    return '<button type="button" class="qc-agregar" onclick="QR.qvChg(' + a + ',1)" ' + (ns ? "disabled" : "") + '>' +
+      (ns ? "Sin stock" : 'AGREGAR <span aria-hidden="true">+</span>') + '</button>';
+  }
+  if (qvEsSur(p)) {
+    var m = qcCajas(p), q = "'" + p.familiaKey + "'", it = getFamItemCarrito(p.familiaKey);
+    if (m > 0) {
+      return '<button type="button" class="qc-fam" onclick="QR.qvSurtida(' + q + ')">' +
+        '<span class="qc-fam-n">' + m + ' caja' + (m === 1 ? "" : "s") + ' surtida' + (m === 1 ? "" : "s") + '</span>' +
+        '<span class="qc-fam-d">' + (it && it.incompleta ? "incompleta: falta completarla" : "armada") + '</span><span class="qc-fam-e">Editar</span></button>';
+    }
+    return '<button type="button" class="qc-agregar qv-armar" onclick="QR.qvSurtida(' + q + ')">ARMAR CAJA ›</button>';
+  }
+  return _qvAccion(p, o, grande);
+};
+
+var _qvFirma = qcFirma;
+qcFirma = function (p) {
+  if (!qvEsVar(p) && !qvEsSur(p)) return _qvFirma(p);
+  var it = getFamItemCarrito(p.familiaKey), of = getOferta(p.familiaKey);
+  var st = typeof textoStock === "function" ? textoStock(qvEsSur(p) ? p.fam : p) : null;
+  return [qcCajas(p), it ? JSON.stringify(it.aromas || "") + it.modo + JSON.stringify(it.cajasComp || "") + (it.incompleta ? "i" : "") : "",
+    of ? of.pct + "/" + of.tipo + "/" + of.minBultos : "", p.precioUnit, qvSinStock(p) ? 0 : 1, st ? st.txt : "",
+    typeof gStock === "function" && qvEsVar(p) ? gStock(p.ean) : ""].join("|");
+};
+
+var qvMeta = function (p, largo) {
+  if (qvEsSur(p)) return qcEsc(p.marca) + " · Caja x " + p.uc + " · combiná " + (p.fam.variantes || []).map(function (v) { return qcEsc(v.nombre); }).join(" y ");
+  return qcEsc(p.marca) + " · Caja x " + p.uc + (largo ? " unidades" : "");
+};
+var _qvCard = qcCard;
+qcCard = function (p) {
+  if (!qvEsVar(p) && !qvEsSur(p)) return _qvCard(p);
+  var id = qcKey(p), o = qcOferta(p), n = qcCajas(p), ns = qvEsVar(p) && qvSinStock(p);
+  var cls = "qc" + (o ? " oferta" : "") + (n > 0 ? " en-pedido" : "") + (ns ? " ns" : "") + (qvEsSur(p) ? " qv-sur" : "");
+  var cab = o ? '<div class="qc-of"><span class="qc-badge">🔥 ' + qcEsc(qcRibbon(o)) + '</span>' +
+    '<span class="qc-cond">' + o.pct + '% OFF' + (o.vol ? ' llevando ' + o.min + '+ cajas' : '') + '</span></div>' : "";
+  var sub = n > 0 ? '<div class="qc-ok">✓ En pedido · ' + fmt(qvPlata(p)) + '</div>' : "";
+  return '<article class="' + cls + '" data-qc="' + qcEsc(id) + '" data-sig="' + qcEsc(qcFirma(p)) + '">' + cab +
+    '<button type="button" class="qc-img" data-det aria-label="Ver ' + qcEsc(p.nombre) + ' en grande">' +
+      '<img src="' + qcImg(p) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=\'hidden\'"></button>' +
+    '<h3 class="qc-nom" data-det>' + (qvEsVar(p) ? qcEsc(p.fam.nombre) + ' <b class="qv-var">' + qcEsc(p.vnombre) + '</b>' : qcEsc(p.nombre)) + '</h3>' +
+    '<div class="qc-info" data-det>' +
+      '<div class="qc-meta">' + qvMeta(p, false) + '</div>' +
+      qcStockHTML(p) + qcPrecioHTML(p, o) + sub +
+    '</div>' +
+    '<div class="qc-acc">' + qcAccionHTML(p, o, false) + '</div>' +
+    qcFaltaHTML(p, o) +
+  '</article>';
+};
+
+var _qvDetalle = qcDetalleHTML;
+qcDetalleHTML = function (p) {
+  if (!qvEsVar(p) && !qvEsSur(p)) return _qvDetalle(p);
+  var o = qcOferta(p), ofBox = "";
+  if (o) {
+    ofBox = '<div class="qcd-of"><div class="qcd-of-t">🔥 ' + qcEsc(qcRibbon(o, true)) + ' · ' + o.pct + '% OFF</div>' +
+      '<div class="qcd-of-d">' + (o.vol
+        ? (o.aplica && qcCajas(p) > 0 ? "Activada: estas cajas van a " + fmt(o.puPromo) + " c/u." :
+           "Llevando <b>" + o.min + " cajas o más</b> de la línea " + qcEsc(p.fam.nombre) + " (se pueden combinar), cada unidad queda en <b>" + fmt(o.puPromo) + "</b> (en vez de " + fmt(p.precioUnit) + ").")
+        : "Cada unidad a <b>" + fmt(o.puPromo) + "</b> en vez de " + fmt(p.precioUnit) + ".") +
+      (o.of.fin ? " Vale hasta el " + o.of.fin.split("-").reverse().join("/") + "." : "") + '</div></div>';
+  }
+  var tot = qvPlata(p);
+  return '<div class="qcd-img"><img src="' + qcImg(p) + '" alt="' + qcEsc(p.nombre) + '" onerror="this.style.visibility=\'hidden\'"></div>' +
+    '<div class="qcd-body">' +
+      '<h2 id="qcdTitulo">' + qcEsc(p.nombre) + '</h2>' +
+      '<div class="qc-meta">' + qvMeta(p, true) + '</div>' +
+      qcStockHTML(p) + qcPrecioHTML(p, o) + ofBox +
+      (tot > 0 ? '<div class="qcd-tot">En este pedido: <b>' + fmt(tot) + '</b></div>' : "") +
+      '<div class="qcd-acc">' + qcAccionHTML(p, o, true) + qcFaltaHTML(p, o) + '</div>' +
+    '</div>';
+};
+
+/* ── La grilla: una tarjeta por artículo, ordenada ───────────────── */
+qcOfertasN = function () { return qvLista().filter(function (p) { return !!getOferta(qvOfKey(p)); }).length; };
+
+/* Orden del catálogo (se arma solo, cada vez que se pinta):
+     1 · lo que tiene stock arriba; lo que se quedó sin stock, al final;
+     2 · por rubro, en el orden de las pestañas (en «Todas»);
+     3 · con oferta primero dentro del rubro (es el argumento de venta);
+     4 · cada línea junta y sus tamaños de menor a mayor: los aromas de 900 ml, después los de 1800 ml… */
+var qvTam = function (nombre) {
+  var m = /(\d+(?:[.,]\d+)?)\s*(ml|cc|l|lt|lts|g|gr|grs|kg)\b/i.exec(String(nombre || ""));
+  if (!m) return 0;
+  var n = parseFloat(m[1].replace(",", ".")), u = m[2].toLowerCase();
+  return u === "l" || u === "lt" || u === "lts" || u === "kg" ? n * 1000 : n;
+};
+var qvLinea = function (p) {
+  var base = qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre;
+  return qcNorm(base).replace(/\d+(?:[.,]\d+)?\s*(ml|cc|l|lt|lts|g|gr|grs|kg)\b/g, " ").replace(/\bx\s*\d+\b/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 2).join(" ");
+};
+function qvOrdenar(items, porRubro) {
+  var rubro = {}; CATS.forEach(function (c, i) { rubro[c.k] = i; });
+  var pos = {}; items.forEach(function (p, i) { pos[qcKey(p)] = i; });
+  var dato = {};
+  items.forEach(function (p) {
+    dato[qcKey(p)] = { sin: qvSinStock(p) && !(qcCajas(p) > 0) ? 1 : 0, rubro: rubro[p.cat] != null ? rubro[p.cat] : 99,
+      of: getOferta(qvOfKey(p)) ? 0 : 1, linea: qvLinea(p), tam: qvTam(qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre), sur: qvEsSur(p) ? 1 : 0 };
+  });
+  /* la línea se ubica donde aparece su primer artículo: así el orden que eligió Pablo en el catálogo se respeta */
+  var primera = {};
+  items.forEach(function (p) { var d = dato[qcKey(p)], k = d.rubro + "|" + d.linea; if (primera[k] == null) primera[k] = pos[qcKey(p)]; });
+  return items.slice().sort(function (a, b) {
+    var x = dato[qcKey(a)], y = dato[qcKey(b)];
+    if (x.sin !== y.sin) return x.sin - y.sin;
+    if (porRubro && x.rubro !== y.rubro) return x.rubro - y.rubro;
+    if (x.of !== y.of) return x.of - y.of;
+    var px = primera[x.rubro + "|" + x.linea], py = primera[y.rubro + "|" + y.linea];
+    if (px !== py) return px - py;
+    if (x.tam !== y.tam) return x.tam - y.tam;
+    if (x.sur !== y.sur) return x.sur - y.sur;
+    return pos[qcKey(a)] - pos[qcKey(b)];
+  });
+}
+
+var qvOrdenFirma = "";
+renderGrid = function () {
+  var q = qcNorm(E.busq);
+  var items = qvLista();
+  if (E.cat !== "TODAS" && E.cat !== "OFERTAS" && !CATALOGO.some(function (p) { return p.cat === E.cat; })) E.cat = "TODAS";
+  if (E.cat === "OFERTAS") items = items.filter(function (p) { return !!getOferta(qvOfKey(p)); });
+  else if (E.cat !== "TODAS") items = items.filter(function (p) { return p.cat === E.cat; });
+  if (q) {
+    var dig = q.replace(/\D/g, "");
+    items = items.filter(function (p) {
+      if (qcNorm(p.nombre + " " + p.marca + " " + p.cat).indexOf(q) >= 0) return true;
+      return dig.length >= 4 && qcEans(p).some(function (e) { return String(e).indexOf(dig) >= 0; });
+    });
+  }
+  items = qvOrdenar(items, E.cat === "TODAS" || E.cat === "OFERTAS");
+  var grid = document.getElementById("grid");
+  if (!grid) return;
+  qcMedir();
+  var html = "", hubo = false, corte = false;
+  items.forEach(function (p) {
+    var sin = qvSinStock(p) && !(qcCajas(p) > 0);
+    if (sin && hubo && !corte) { html += '<div class="qv-corte">Sin stock por ahora</div>'; corte = true; }
+    if (!sin) hubo = true;
+    html += qcCard(p);
+  });
+  grid.innerHTML = items.length ? html
+    : '<div class="qc-vacio">' + (q ? "No encontré «" + qcEsc(E.busq) + "». Probá con la marca o los últimos números del código." : "No hay productos en esta categoría.") + '</div>';
+  qvOrdenFirma = items.map(function (p) { return qcKey(p) + (qvSinStock(p) && !(qcCajas(p) > 0) ? "!" : ""); }).join(",");
+  qcPintarTabs();
+};
+window.QR.renderGrid = renderGrid;
+
+/* Si cambió el stock (o lo habilitado) y eso mueve el orden, la grilla se rearma; si no, se repinta solo la tarjeta tocada, como antes.
+   No se reordena mientras el vendedor está sumando cajas: una tarjeta con cajas en el pedido nunca baja a «sin stock». */
+var _qvRepintar = qcRepintar;
+qcRepintar = function () {
+  var grid = document.getElementById("grid");
+  if (grid && grid.querySelector(".qc[data-qc]") && !E.busq) {
+    var ahora = [];
+    grid.querySelectorAll(".qc[data-qc]").forEach(function (el) {
+      var p = qcProd(el.getAttribute("data-qc"));
+      if (p) ahora.push(qcKey(p) + (qvSinStock(p) && !(qcCajas(p) > 0) ? "!" : ""));
+    });
+    if (qvOrdenFirma && ahora.join(",") !== qvOrdenFirma) { renderGrid(); if (qcDetId) qcPintarDetalle(); return; }
+  }
+  return _qvRepintar.apply(this, arguments);
+};
+
+/* La barra de abajo («Agregá 1 caja de … y activás la promo») apunta a la tarjeta del artículo. */
+window.QR.promoInfo = function () {
+  var activas = 0, cerca = null, vistas = {};
+  qvLista().forEach(function (p) {
+    var o = qcOferta(p);
+    if (!o) return;
+    var k = qvOfKey(p), n = qcCajas(p);
+    if (n > 0 && o.aplica && !vistas[k]) { activas++; vistas[k] = 1; }
+    if (o.falta && (!cerca || o.falta < cerca.falta)) cerca = { falta: o.falta, nombre: qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre, id: qcKey(p) };
+  });
+  return { activas: activas, cerca: cerca, ofertas: qcOfertasN() };
+};
+
+(function () {
+  var css = document.createElement("style");
+  css.textContent =
+    ".qv-var{display:inline-block;background:#0f172a;color:#fff;border-radius:6px;padding:0 6px;font-weight:800;line-height:1.35}" +
+    ".qc.oferta .qv-var{background:#9a3412}" +
+    ".qc.ns .qv-var{background:#64748b}" +
+    ".qv-sur{border-style:dashed}" +
+    ".qc-agregar.qv-armar{background:#fff;color:#0f172a;border:2px solid #0f172a}" +
+    ".qv-corte{grid-column:1/-1;margin:10px 0 2px;padding:6px 2px;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#64748b;border-top:1px solid var(--bd,#e2e8f0)}";
+  document.head.appendChild(css);
+})();
+try { renderGrid(); } catch (e) { console.warn("[tarjeta por artículo]", e); }
+
 /* 04/12/2026 · toallitas caja o unidad — unidades sueltas que completan una caja pasan a CAJA CERRADA (Formatos.CAJA_AL_COMPLETAR): 30 paquetes del
    x100 = 1 caja, que en Depósito lleva etiqueta como cualquier caja. Lo que sobra sigue suelto (sin etiqueta). Solo con
    cajas cerradas disponibles (una caja abierta no se vende como cerrada); si no hay, quedan sueltas. */
