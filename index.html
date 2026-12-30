@@ -12441,10 +12441,245 @@ window.QR.promoInfo = function () {
     ".qc.oferta .qv-var{background:#9a3412}" +
     ".qc.ns .qv-var{background:#64748b}" +
     ".qv-sur{border-style:dashed}" +
+    "#qrApp #grid[data-tarjeta=\"compacta\"] .qc-img{background:#fff}" +
     ".qc-agregar.qv-armar{background:#fff;color:#0f172a;border:2px solid #0f172a}" +
     ".qv-corte{grid-column:1/-1;margin:10px 0 2px;padding:6px 2px;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#64748b;border-top:1px solid var(--bd,#e2e8f0)}";
   document.head.appendChild(css);
 })();
+/* ═══════════════════════════════════════════════════════════════════
+   30/12/2026 · ESTÉTICA «catálogo de supermercado» (App de Pedidos v103)
+   Pedido de Pablo: tarjetas y detalle más limpios, foto integrada en blanco,
+   capacidad y presentación separadas del nombre, fragancia en etiqueta pastel,
+   estados que se leen de un vistazo (en pedido, oferta disponible/aplicada,
+   stock). SOLO PRESENTACIÓN: no cambia nombres, códigos, búsqueda, precios,
+   ofertas, stock, carrito ni el texto del pedido. Va dentro del módulo de
+   «una tarjeta por artículo» (ve qvEsVar, qvEsSur, qcOferta, qcCajas…).
+   ═══════════════════════════════════════════════════════════════════ */
+function qeNum(n) { return String(Math.round(n * 100) / 100).replace(".", ","); }
+
+/* Del nombre se separa la capacidad («900ml» → «900 ml», «1800ml» → «1,8 L») solo para MOSTRAR.
+   Si no se reconoce una capacidad, queda el nombre entero tal cual. */
+function qePartes(p) {
+  var base = String((qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre) || "");
+  var tit = base, cap = "";
+  var m = /(\d+(?:[.,]\d+)?)\s*(ml|cc|lts|lt|l|grs|gr|g|kg)\b\.?/i.exec(base);
+  if (m) {
+    var n = parseFloat(m[1].replace(",", ".")), u = m[2].toLowerCase();
+    var resto = (base.slice(0, m.index) + " " + base.slice(m.index + m[0].length)).replace(/\s{2,}/g, " ").trim();
+    if (resto.length >= 3 && n > 0) {
+      tit = resto;
+      cap = u === "ml" || u === "cc" ? (n >= 1000 ? qeNum(n / 1000) + " L" : qeNum(n) + " ml")
+        : u === "kg" ? qeNum(n) + " kg"
+        : u.charAt(0) === "l" ? qeNum(n) + " L"
+        : (n >= 1000 ? qeNum(n / 1000) + " kg" : qeNum(n) + " g");
+    }
+  }
+  var marca = String(p.marca || "").trim();
+  var enNombre = marca && qcNorm(base).indexOf(qcNorm(marca).split(" ")[0]) >= 0;
+  return { tit: tit, cap: cap, marca: marca && !enNombre ? marca : "" };
+}
+
+qvMeta = function (p, largo) {
+  var q = qePartes(p), a = [];
+  if (q.marca) a.push(qcEsc(q.marca));
+  if (q.cap) a.push(q.cap);
+  a.push("Caja x " + p.uc + (largo ? " unidades" : ""));
+  if (qvEsSur(p)) a.push("combiná " + (p.fam.variantes || []).map(function (v) { return qcEsc(v.nombre); }).join(" y "));
+  return a.join(" · ");
+};
+
+/* La fragancia o variante, en su etiqueta. El color es solo una ayuda: el texto siempre está. */
+function qeFrag(p, largo) {
+  if (!qvEsVar(p)) return "";
+  var v = String(p.vnombre || ""), k = qcNorm(v);
+  var c = /bebe/.test(k) ? "azul" : /bosque|pino/.test(k) ? "verde" : /lavanda|violeta|lila/.test(k) ? "lila"
+    : /marin|oceano|mar\b/.test(k) ? "turq" : /limon|citr/.test(k) ? "amar" : "neutro";
+  var esAroma = /aroma|fragancia/i.test(typeof varTxt === "function" ? varTxt(p.fam) : "aroma");
+  return '<span class="qe-frag qe-' + c + '">' + (largo && esAroma ? "Fragancia " : "") + qcEsc(v) + '</span>';
+}
+
+/* Oferta: «disponible» mientras no se cumple o no hay cajas de este artículo; «aplicada» solo cuando de verdad rige. */
+function qeOfCab(p, o) {
+  if (!o) return "";
+  var apl = !!o.aplica && qcCajas(p) > 0;
+  var r = typeof qcRibbon === "function" ? String(qcRibbon(o) || "") : "";
+  var propio = r && !/^oferta( por volumen)?$/i.test(r);
+  return '<div class="qc-of' + (apl ? " aplicada" : "") + '"><span class="qc-badge">' + (apl ? "✓ Oferta aplicada" : "Oferta disponible") + '</span>' +
+    '<span class="qc-cond">' + (propio ? qcEsc(r) + " · " : "") + o.pct + '% OFF' + (o.vol ? ' llevando ' + o.min + '+ cajas' : '') + '</span></div>';
+}
+
+var _qePrecio = qcPrecioHTML;
+qcPrecioHTML = function (p, o) {
+  return _qePrecio(p, o).replace(/<small> c\/u<\/small>/g, '<small> /unidad</small>').replace(/\/caja<\/span>/g, ' /caja</span>');
+};
+var _qeAccion = qcAccionHTML;
+qcAccionHTML = function (p, o, grande) {
+  return _qeAccion(p, o, grande).replace(/>AGREGAR </g, ">Agregar <").replace(/>ARMAR CAJA ›</g, ">Armar caja ›<");
+};
+
+function qePlata(p) {
+  if (qvEsVar(p) || qvEsSur(p)) return qvPlata(p);
+  var it = qcItemCajas(p.ean);
+  return (it ? itemPrecio(it) : 0) + qcSueltas(p) * p.precioUnit;
+}
+
+var _qeCard = qcCard;
+qcCard = function (p) {
+  if (p.tipo === "familia") return _qeCard(p);
+  var esV = qvEsVar(p), esS = qvEsSur(p), id = qcKey(p), o = qcOferta(p), q = qePartes(p);
+  var n = esV || esS ? qcCajas(p) : qcCajas(p) + qcSueltas(p);
+  var ns = esV ? qvSinStock(p) : esS ? false : getStockProd(p) === 0;
+  var cls = "qc qe" + (o ? " oferta" : "") + (n > 0 ? " en-pedido" : "") + (ns ? " ns" : "") + (esS ? " qv-sur" : "");
+  var tit = (esS ? "Caja surtida " : "") + q.tit;
+  return '<article class="' + cls + '" data-qc="' + qcEsc(id) + '" data-sig="' + qcEsc(qcFirma(p)) + '">' +
+    '<button type="button" class="qc-img" data-det aria-label="Ver ' + qcEsc(p.nombre) + ' en grande">' +
+      '<img src="' + qcImg(p) + '" alt="" loading="lazy" decoding="async" onerror="this.style.visibility=\'hidden\'"></button>' +
+    qeOfCab(p, o) +
+    '<h3 class="qc-nom" data-det>' + qcEsc(tit) + '</h3>' +
+    '<div class="qc-info" data-det>' +
+      '<div class="qc-meta">' + qvMeta(p, false) + '</div>' +
+      qeFrag(p, false) +
+      qcStockHTML(p) + qcPrecioHTML(p, o) +
+      '<div class="qe-estado">' + (n > 0 ? '<span class="qc-ok">✓ En pedido · ' + fmt(qePlata(p)) + '</span>' : "") + '</div>' +
+    '</div>' +
+    '<div class="qc-acc">' + qcAccionHTML(p, o, false) + '</div>' +
+    qcFaltaHTML(p, o) +
+    (esV || esS ? "" : qcSueltasHTML(p)) +
+  '</article>';
+};
+
+var _qeDetalle = qcDetalleHTML;
+qcDetalleHTML = function (p) {
+  if (p.tipo === "familia") return _qeDetalle(p);
+  var esV = qvEsVar(p), esS = qvEsSur(p), o = qcOferta(p), q = qePartes(p), ofBox = "";
+  if (o) {
+    var apl = !!o.aplica && qcCajas(p) > 0;
+    var r = typeof qcRibbon === "function" ? String(qcRibbon(o, true) || "") : "";
+    var propio = r && !/^oferta( por volumen)?$/i.test(r);
+    ofBox = '<div class="qcd-of' + (apl ? " aplicada" : "") + '"><div class="qcd-of-t">' + (apl ? "✓ Oferta aplicada" : "Oferta disponible") + ' · ' + (propio ? qcEsc(r) + " · " : "") + o.pct + '% OFF</div>' +
+      '<div class="qcd-of-d">' + (o.vol
+        ? (apl ? "Activada: estas cajas van a " + fmt(o.puPromo) + " por unidad." :
+           "Llevando <b>" + o.min + " cajas o más</b>" + (esV || esS ? " de la línea " + qcEsc(p.fam.nombre) + " (se pueden combinar)" : "") +
+           ", cada unidad queda en <b>" + fmt(o.puPromo) + "</b> (en vez de " + fmt(p.precioUnit) + ").")
+        : "Cada unidad a <b>" + fmt(o.puPromo) + "</b> en vez de " + fmt(p.precioUnit) + ".") +
+      (o.of.fin ? " Vale hasta el " + o.of.fin.split("-").reverse().join("/") + "." : "") + '</div></div>';
+  }
+  var tot = qePlata(p);
+  return '<div class="qcd-img"><img src="' + qcImg(p) + '" alt="' + qcEsc(p.nombre) + '" onerror="this.style.visibility=\'hidden\'"></div>' +
+    '<div class="qcd-body qe">' +
+      '<h2 id="qcdTitulo">' + qcEsc((esS ? "Caja surtida " : "") + q.tit) + '</h2>' +
+      '<div class="qc-meta">' + qvMeta(p, true) + '</div>' +
+      qeFrag(p, true) +
+      qcStockHTML(p) + qcPrecioHTML(p, o) + ofBox +
+      '<div class="qcd-acc">' + qcAccionHTML(p, o, true) + qcFaltaHTML(p, o) + (esV || esS ? "" : qcSueltasHTML(p)) +
+        (tot > 0 ? '<div class="qcd-tot">En este pedido: <b>' + fmt(tot) + '</b></div>' : "") + '</div>' +
+    '</div>';
+};
+
+(function () {
+  if (document.getElementById("qe-css")) return;
+  var T = "#132C45", T2 = "#52657A", PET = "#082B4B", BD = "#DCE4ED";
+  var G = '#qrApp #grid .qc.qe', D = '#qcDet .qcd-hoja';
+  var css = document.createElement("style"); css.id = "qe-css";
+  css.textContent = [
+    /* fondo y tarjeta */
+    'body.ui2[data-v2="queruclor"]{--v2-fondo:#F3F6FA}',
+    'body.ui2[data-v2="queruclor"] #qrApp{background:#F3F6FA}',
+    G + '{background:#fff;border:1px solid ' + BD + ';border-radius:16px;box-shadow:0 1px 2px rgba(8,43,75,.05);transition:border-color .15s ease,box-shadow .15s ease}',
+    G + '.oferta{background:#fff;border-color:' + BD + ';box-shadow:0 1px 2px rgba(8,43,75,.05)}',
+    G + '.en-pedido{border-color:#93C5FD;box-shadow:0 0 0 1px #93C5FD}',
+    G + '.ns{opacity:1}', G + '.ns .qc-img img{opacity:.45}', G + '.ns .qc-nom,' + G + '.ns .qc-pu{color:' + T2 + '}',
+    G + '.qv-sur{border-style:dashed}',
+    /* foto integrada: todo blanco, sin marco */
+    G + ' .qc-img,' + G + '.oferta .qc-img{background:#fff;border-radius:0;padding:0}',
+    '#qrApp #grid[data-tarjeta="compacta"] .qc.qe{padding:10px;row-gap:4px;grid-template-areas:"img" "of" "nom" "det" "acc" "fa" "su";grid-template-rows:auto auto auto 1fr auto auto auto;align-content:stretch}',
+    '#qrApp #grid[data-tarjeta="compacta"] .qc.qe .qc-img{aspect-ratio:1/.9;padding:2px 0 4px;background:#fff}',
+    '#qrApp #grid[data-tarjeta="compacta"] .qc.qe .qc-info{align-self:start}',
+    /* textos */
+    G + ' .qc-nom{font-weight:600;color:' + T + ';letter-spacing:-.005em}',
+    '#qrApp #grid[data-tarjeta="compacta"] .qc.qe .qc-nom{font-size:14.5px;line-height:1.22;min-height:35px;-webkit-line-clamp:3}',
+    G + ' .qc-meta{color:' + T2 + ';font-weight:500;margin-top:0}',
+    '#qrApp #grid[data-tarjeta="compacta"] .qc.qe .qc-meta{font-size:12px}',
+    '#qrApp #grid .qc .qe-frag,#qcDet .qe-frag{display:inline-flex;align-items:center;margin-top:5px;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600;line-height:1.5;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}',
+    '.qe-azul{background:#E0F2FE;color:#0C4A6E}', '.qe-verde{background:#E3F4E8;color:#1F5B36}', '.qe-lila{background:#EDE9FE;color:#5B21B6}',
+    '.qe-turq{background:#CCFBF1;color:#115E59}', '.qe-amar{background:#FEF9C3;color:#854D0E}', '.qe-neutro{background:#EEF2F6;color:#334155}',
+    G + ' .qc-precio{margin-top:6px}',
+    G + ' .qc-pu{color:' + T + ';font-weight:800}', G + ' .qc-pu.promo{color:#166534}',
+    G + ' .qc-pu small{font-weight:500;color:' + T2 + '}', G + ' .qc-caja{color:' + T2 + ';font-weight:500}',
+    G + ' .qc-antes{color:' + T2 + ';font-weight:500}', G + ' .qc-prox{color:#92400E;font-weight:500}',
+    /* estados */
+    G + ' .qe-estado{min-height:26px;display:flex;align-items:flex-end}',
+    G + ' .qc-ok{margin-top:4px;padding:2px 9px;background:#DCFCE7;color:#166534;font-weight:700;font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis}',
+    G + ' .qc-stk{border-radius:99px;font-weight:600}', G + ' .qc-stk.poco,' + G + ' .qc-stk.ultima{background:#FEF3C7;color:#92400E}',
+    G + ' .qc-stk.sin,' + G + ' .qc-stk.no-inc{background:#FEE2E2;color:#B91C1C}',
+    G + ' .qc-of{margin:2px 0 0;gap:4px 6px}',
+    G + ' .qc-badge{background:#FEF3C7;color:#92400E;font-weight:700;letter-spacing:0;padding:2px 9px;font-size:11.5px}',
+    G + ' .qc-of.aplicada .qc-badge{background:#DCFCE7;color:#166534}',
+    G + ' .qc-cond{background:transparent;color:#92400E;font-weight:600;padding:0;font-size:11.5px}',
+    G + ' .qc-of.aplicada .qc-cond{color:#166534}',
+    G + ' .qc-falta{background:#FEF3C7;color:#92400E;font-weight:500}', G + ' .qc-activa{background:#DCFCE7;color:#166534;font-weight:700}',
+    G + ' .qc-tope{color:#92400E;font-weight:600}',
+    /* botones: misma altura con «Agregar» que con el contador, área táctil de 44 px o más */
+    G + ' .qc-agregar{min-height:50px;border-radius:99px;background:' + PET + ';box-shadow:none;font-size:15px;font-weight:700;letter-spacing:0;transition:transform .12s ease}',
+    G + ' .qc-agregar span{font-size:19px;font-weight:500}',
+    G + ' .qc-agregar:active{transform:scale(.97);filter:none}',
+    G + ' .qc-agregar:disabled{background:#E8EDF3;color:' + T2 + '}',
+    G + ' .qc-agregar.qv-armar{background:#fff;color:' + PET + ';border:1.5px solid ' + PET + '}',
+    G + ' .qc-step{min-height:50px;grid-template-columns:44px minmax(0,1fr) 44px;border:1.5px solid #93C5FD;border-radius:99px;background:#fff;padding:2px}',
+    G + ' .qc-step button{width:44px;height:44px;border-radius:50%;background:' + PET + ';font-size:24px;font-weight:500;transition:transform .12s ease}',
+    G + ' .qc-step button:active{transform:scale(.94);filter:none}',
+    G + ' .qc-step button:disabled{background:#E8EDF3;color:#94A3B8}',
+    G + ' .qc-n{color:' + T2 + ';font-weight:600}', G + ' .qc-n b{color:' + T + ';font-weight:800}',
+    G + ' .qc-step.chico{min-height:48px;grid-template-columns:44px minmax(0,1fr) 44px}', G + ' .qc-step.chico button{height:42px;width:44px}',
+    G + ' .qc-sueltas{border-top:1px solid ' + BD + '}', G + ' .qc-s-lbl{color:' + T2 + ';font-weight:600}',
+    '#qrApp .qv-corte{color:' + T2 + ';border-top-color:' + BD + '}',
+    /* detalle */
+    '@media (max-width:599px){' + D + '{height:auto;min-height:0;max-height:92dvh}}',
+    D + ' .qcd-img{background:#fff;height:34dvh;padding:26px 16px 6px}',
+    D + ' .qcd-x{background:#F1F5F9;box-shadow:none;color:' + T + '}',
+    D + ' h2{font-weight:700;color:' + T + ';letter-spacing:-.01em}',
+    D + ' .qc-meta{color:' + T2 + ';font-weight:500}',
+    D + ' .qe-frag{align-self:flex-start;font-size:14px;padding:4px 12px;margin-top:8px}',
+    D + ' .qc-pu{color:' + T + ';font-weight:800}', D + ' .qc-pu.promo{color:#166534}', D + ' .qc-pu small{font-weight:500;color:' + T2 + '}',
+    D + ' .qc-caja{color:' + T2 + ';font-weight:500;width:100%}', D + ' .qc-prox{color:#92400E;font-weight:500}',
+    D + ' .qc-stk{border-radius:99px;font-weight:600}', D + ' .qc-stk.sin,' + D + ' .qc-stk.no-inc{background:#FEE2E2;color:#B91C1C}',
+    D + ' .qcd-of{background:#FEF3C7;border:0}', D + ' .qcd-of-t{color:#92400E;font-weight:700}', D + ' .qcd-of-d{color:#78350F}',
+    D + ' .qcd-of.aplicada{background:#DCFCE7}', D + ' .qcd-of.aplicada .qcd-of-t{color:#166534}', D + ' .qcd-of.aplicada .qcd-of-d{color:#14532D}',
+    D + ' .qcd-acc{box-shadow:0 -1px 0 ' + BD + '}',
+    D + ' .qcd-tot{margin:0;text-align:center;font-size:16px;font-weight:600;color:#166534}', D + ' .qcd-tot b{color:#166534;font-size:17px;font-weight:800}',
+    D + ' .qc-agregar{border-radius:16px;background:' + PET + ';box-shadow:none;font-weight:700;letter-spacing:0}',
+    D + ' .qc-agregar:disabled{background:#E8EDF3;color:' + T2 + '}',
+    D + ' .qc-agregar.qv-armar{background:#fff;color:' + PET + ';border:1.5px solid ' + PET + '}',
+    D + ' .qc-step{border:1.5px solid ' + BD + ';border-radius:18px;background:#fff}',
+    D + ' .qc-step button{background:' + PET + ';border-radius:14px;font-weight:500}', D + ' .qc-step button:disabled{background:#E8EDF3;color:#94A3B8}',
+    D + ' .qc-n{color:' + T + ';font-weight:600}', D + ' .qc-n b{color:' + T + ';font-weight:800}',
+    D + ' .qc-falta{background:#FEF3C7;color:#92400E;font-weight:500}', D + ' .qc-activa{background:#DCFCE7;color:#166534;font-weight:700}',
+    '@media (prefers-reduced-motion:reduce){' + G + ',' + G + ' .qc-agregar,' + G + ' .qc-step button{transition:none}}'
+  ].join("\n");
+  document.head.appendChild(css);
+})();
+
+/* 30/12/2026 · sin parpadeo: repintar una tarjeta (o toda la grilla al buscar, o la hoja «ver en grande») rehacía su <img>, y la foto
+   se iba un instante aunque estuviera en caché. Ahora la foto ya cargada se pasa tal cual al HTML nuevo: no se vuelve a decodificar. */
+function qvConFotos(cont, fn) {
+  var viejas = {};
+  if (cont) cont.querySelectorAll("img").forEach(function (i) { var k = i.getAttribute("src"); if (k && i.complete && i.naturalWidth > 0 && !viejas[k]) viejas[k] = i; });
+  var r = fn();
+  if (cont) cont.querySelectorAll("img").forEach(function (n) {
+    var k = n.getAttribute("src"), v = viejas[k];
+    if (!v || v === n || v.isConnected || !n.parentNode) return;
+    v.className = n.className; n.parentNode.replaceChild(v, n); viejas[k] = null;
+  });
+  return r;
+}
+var _qvRGFotos = renderGrid;
+renderGrid = function () { var a = arguments, yo = this; return qvConFotos(document.getElementById("grid"), function () { return _qvRGFotos.apply(yo, a); }); };
+var _qvPDFotos = qcPintarDetalle;
+qcPintarDetalle = function () { var a = arguments, yo = this; return qvConFotos(document.getElementById("qcdCont"), function () { return _qvPDFotos.apply(yo, a); }); };
+var _qvRPFotos = qcRepintar;
+qcRepintar = function () { var a = arguments, yo = this; return qvConFotos(document.getElementById("grid"), function () { return _qvRPFotos.apply(yo, a); }); };
+/* la pestaña «Lavandinas» va al final, como su grupo */
+(function () { var i = -1; CATS.forEach(function (c, k) { if (c.k === "LAVANDINAS") i = k; }); if (i >= 0 && i < CATS.length - 1) CATS.push(CATS.splice(i, 1)[0]); })();
 try { renderGrid(); } catch (e) { console.warn("[tarjeta por artículo]", e); }
 
 /* 04/12/2026 · toallitas caja o unidad — unidades sueltas que completan una caja pasan a CAJA CERRADA (Formatos.CAJA_AL_COMPLETAR): 30 paquetes del
@@ -15432,7 +15667,10 @@ body.ui2[data-v2="queruclor"] .v2-promo.on{ display:flex; }
         const importe = QR.itemPrecio ? QR.itemPrecio(it) : (it.cantidad || 0) * (it.precioBulto || 0);
         const cajas = Math.round((it.cantidad || 0) * 100) / 100;
         const cant = it.unidades ? it.unidades + " un." : cajas + " caja" + (cajas === 1 ? "" : "s");
-        out.lineas.push({ nombre: it.nombre + (it.marca ? " · " + it.marca : ""), cant, importe });
+        /* 30/12/2026 · qué aromas/variantes lleva la línea (qrDetAromas) */
+        const qrDetAromas = it.tipo === "familia" && Array.isArray(it.aromas) && it.aromas.length
+          ? " — " + it.aromas.map(a => a.nombre + " ×" + (a.cajas != null ? a.cajas : (a.unidades || 0) + " un.")).join(", ") : "";
+        out.lineas.push({ nombre: it.nombre + (it.marca ? " · " + it.marca : "") + qrDetAromas, cant, importe });
         out.total += importe; out.n++;
       }
     });
