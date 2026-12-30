@@ -12328,7 +12328,8 @@ qcOfertasN = function () { return qvLista().filter(function (p) { return !!getOf
 
 /* Orden del catálogo (se arma solo, cada vez que se pinta):
      1 · lo que tiene stock arriba; lo que se quedó sin stock, al final;
-     2 · por rubro, en el orden de las pestañas (en «Todas»);
+     2 · por rubro, en el orden de las pestañas (en «Todas»), con las LAVANDINAS al final (pedido de Pablo, 30/12/2026);
+     2b · en LAVARROPAS, primero Netic y después Querubín;
      3 · con oferta primero dentro del rubro (es el argumento de venta);
      4 · cada línea junta y sus tamaños de menor a mayor: los aromas de 900 ml, después los de 1800 ml… */
 var qvTam = function (nombre) {
@@ -12341,13 +12342,19 @@ var qvLinea = function (p) {
   var base = qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre;
   return qcNorm(base).replace(/\d+(?:[.,]\d+)?\s*(ml|cc|l|lt|lts|g|gr|grs|kg)\b/g, " ").replace(/\bx\s*\d+\b/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 2).join(" ");
 };
+var qvMarcaOrden = function (p) {
+  if (p.cat !== "LAVARROPAS") return 0;
+  var m = qcNorm(String(p.marca || "") + " " + String(p.nombre || ""));
+  return m.indexOf("netic") >= 0 ? 0 : m.indexOf("querubin") >= 0 ? 1 : 2;
+};
 function qvOrdenar(items, porRubro) {
   var rubro = {}; CATS.forEach(function (c, i) { rubro[c.k] = i; });
+  if (rubro.LAVANDINAS != null) rubro.LAVANDINAS = 90;
   var pos = {}; items.forEach(function (p, i) { pos[qcKey(p)] = i; });
   var dato = {};
   items.forEach(function (p) {
     dato[qcKey(p)] = { sin: qvSinStock(p) && !(qcCajas(p) > 0) ? 1 : 0, rubro: rubro[p.cat] != null ? rubro[p.cat] : 99,
-      of: getOferta(qvOfKey(p)) ? 0 : 1, linea: qvLinea(p), tam: qvTam(qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre), sur: qvEsSur(p) ? 1 : 0 };
+      marca: qvMarcaOrden(p), of: getOferta(qvOfKey(p)) ? 0 : 1, linea: qvLinea(p), tam: qvTam(qvEsVar(p) || qvEsSur(p) ? p.fam.nombre : p.nombre), sur: qvEsSur(p) ? 1 : 0 };
   });
   /* la línea se ubica donde aparece su primer artículo: así el orden que eligió Pablo en el catálogo se respeta */
   var primera = {};
@@ -12356,6 +12363,7 @@ function qvOrdenar(items, porRubro) {
     var x = dato[qcKey(a)], y = dato[qcKey(b)];
     if (x.sin !== y.sin) return x.sin - y.sin;
     if (porRubro && x.rubro !== y.rubro) return x.rubro - y.rubro;
+    if (x.marca !== y.marca) return x.marca - y.marca;
     if (x.of !== y.of) return x.of - y.of;
     var px = primera[x.rubro + "|" + x.linea], py = primera[y.rubro + "|" + y.linea];
     if (px !== py) return px - py;
